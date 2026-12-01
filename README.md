@@ -247,6 +247,29 @@ uv run python -m agent_evals.replay_guardrail   # the offline replay above
 CI (GitHub Actions) runs `ruff` and the offline tests on every push and pull request, with no
 API key.
 
+### Evals in CI
+
+A second workflow, `.github/workflows/evals.yml`, runs the real evals as a gate on pull
+requests to `main`. It runs only when a PR touches the agent, the instrument or the
+dependencies. Its rules are in `agent_evals/gate_cases.yaml`, and the reasons behind them are
+in [docs/adr/0001-evals-gate-in-ci.md](docs/adr/0001-evals-gate-in-ci.md).
+
+- **Pull request:**
+  - Runs 10 cases (5 from v3, 5 from agent-v1), 1 repeat each. All 10 passed 3/3 in the
+    baseline.
+  - A failed case is retried once.
+  - The check is red if any case fails twice.
+  - Costs about US$ 0.08 per run.
+- **Full suite**, started by hand:
+  - Runs every case, 3 repeats each.
+  - v3 is green at 60/63 or more, agent-v1 at 31/42 or more. These thresholds give a false
+    alarm of at most 5% at the baseline pass rates (62/63 and 35/42, commit `567640b`; the
+    runs are in `agent_evals/baselines/`).
+  - Costs about US$ 0.95.
+
+The gate reports regressions (the grader failed an answer) apart from infrastructure failures
+(a runner error, a missing answer). Failures are still read by hand.
+
 ## Licence
 
 MIT.

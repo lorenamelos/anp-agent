@@ -1,0 +1,45 @@
+# The evals gate in CI (docs/adr/0001-evals-gate-in-ci.md), read by agent_evals/gate.py.
+# Changed only in a PR of its own: after the agent's fixes, a full suite on main becomes the
+# new baseline, and the subset and the thresholds below are recalculated from it.
+# tests/test_gate.py recomputes both from the baseline files.
+
+baseline:
+  agent_commit: 567640b
+  date: 2026-11-25
+  solver: claude-haiku-5-5
+  judge: claude-sonnet-5-5  # part of the instrument: changing it means a new instrument
+  runs:  # committed in agent_evals/baselines/; passed/answers as recorded, not relabelled
+    v3: {file: 20261125T000219Z_agent_v3_claude-haiku-5-5_final.jsonl, passed: 62, answers: 63}
+    agent-v1: {file: 20261125T002230Z_agent_agent-v1_claude-haiku-5-5_final.jsonl, passed: 35,
+               answers: 42}
+
+# Every pull request that touches the agent, the instrument or the dependencies: 1 repeat.
+# Only cases that passed 3/3 in the baseline, so a failure is a signal, not known noise.
+# A case is red only if it also fails one automatic retry of that case.
+subset:
+  repeats: 1
+  max_usd: 0.15        # per runner call (one instrument); expected about US$ 0.04
+  retry_max_usd: 0.05  # per retry call
+  cases:
+    v3:
+      - {id: q01, reason: "simple lookup: the shortest path through MCP client, prompt and guardrail"}
+      - {id: q05, reason: "old field name (Lula -> TUPI): needs search_field_groups"}
+      - {id: q08, reason: "top_changes ranking: many numbers for the guardrail to check"}
+      - {id: q11, reason: "multi-step series: two fields, averages and the calculator"}
+      - {id: q17, reason: "national reconciliation: exact month and difference"}
+    agent-v1:
+      - {id: a04, reason: "national aggregation, multi-step: yearly national_production and a difference"}
+      - {id: a07, reason: "refusal: a forecast, the most tempting to answer with a made-up number"}
+      - {id: a11, reason: "over-refusal check: a legitimate question that looks out of scope"}
+      - {id: a12, reason: "derivation the guardrail must see as grounded (yearly volume)"}
+      - {id: a14, reason: "field that does not exist (R3): say so, no number"}
+
+# Manual (workflow_dispatch): every case, 3 repeats, no retry. Green at min_passed or more.
+# Method: binomial with p = the baseline pass rate; min_passed - 1 is the largest pass count
+# whose probability is at most 5% (the false alarm rate). v3: P(<= 59 | 63, 62/63) = 1.8%,
+# P(<= 60) = 7.9%. agent-v1: P(<= 30 | 42, 35/42) = 3.8%, P(<= 31) = 7.9%.
+full:
+  repeats: 3
+  false_alarm: 0.05
+  min_passed: {v3: 60, agent-v1: 31}
+  max_usd: {v3: 1.00, agent-v1: 0.80}  # per runner call; the baseline runs cost 0.54 and 0.41

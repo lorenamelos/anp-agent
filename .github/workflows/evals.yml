@@ -1,0 +1,160 @@
+# The evals gate (docs/adr/0001-evals-gate-in-ci.md): real eval runs, paid, when a pull
+# request touches the agent, the instrument or the dependencies; the full suite on demand.
+# `gate` is the required check: it always runs, so a PR with nothing relevant is not left
+# pending. Rules, cases and cost caps: agent_evals/gate_cases.yaml.
+# Never pull_request_target: forks get no secret, and their PRs are stopped with a message.
+name: Evals
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "subset (the PR cases, 1 repeat) or full (every case, 3 repeats)"
+        type: choice
+        options: [subset, full]
+        default: subset
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      fork: ${{ steps.decide.outputs.fork }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the base's history, for the diff below
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "Manual run: evals run." | tee -a "$GITHUB_STEP_SUMMARY"
+            { echo "run=true"; echo "fork=false"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          fork=false
+          if [ "$HEAD_REPO" != "$REPO" ]; then fork=true; fi
+          changed=$(git diff --name-only "$BASE...$HEAD")
+          relevant=$(echo "$changed" | grep -E '^(src/|agent_evals/|vendor(/|$)|\.gitmodules$|pyproject\.toml$|uv\.lock$|\.github/workflows/evals\.yml$)' || true)
+          if [ -n "$relevant" ]; then
+            { echo "Relevant changes:"; echo '```'; echo "$relevant"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No change to the agent, the instrument or the dependencies." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "fork=$fork" >> "$GITHUB_OUTPUT"
+
+  evals:
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && needs.changes.outputs.fork == 'false'
+    runs-on: ubuntu-latest
+    environment: evals
+    timeout-minutes: ${{ inputs.suite == 'full' && 45 || 15 }}
+    env:
+      SUITE: ${{ inputs.suite || 'subset' }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true  # vendor/anp-mcp: the eval instrument
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - id: hf
+        run: |
+          echo "HF_HOME=$RUNNER_TEMP/hf" >> "$GITHUB_ENV"
+          echo "revision=$(uv run python -c 'from anp_mcp.server import DATASET_REVISION as r; print(r)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/hf
+          key: hf-anp-oil-production-${{ steps.hf.outputs.revision }}
+      - name: Run the evals
+        run: |
+          set -uo pipefail
+          for inst in v3 agent-v1; do
+            # without arguments the runner would run its default, the paid full suite
+            if ! args=$(uv run python -m agent_evals.gate args --suite "$SUITE" --instrument "$inst") \
+                || [ -z "$args" ]; then
+              echo "--runner-exit $inst:args=1" >> "$RUNNER_TEMP/exits"
+              continue
+            fi
+            uv run python -m agent_evals.run_agent_evals $args
+            echo "--runner-exit $inst=$?" >> "$RUNNER_TEMP/exits"
+          done
+      - name: Retry the failed cases once
+        if: env.SUITE == 'subset'
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          for inst in v3 agent-v1; do
+            if ! args=$(uv run python -m agent_evals.gate retry-args --instrument "$inst" agent_evals/results/*.jsonl); then
+              echo "--runner-exit $inst:retry-args=1" >> "$RUNNER_TEMP/exits"
+              continue
+            fi
+            if [ -n "$args" ]; then
+              uv run python -m agent_evals.run_agent_evals $args
+              echo "--runner-exit $inst:retry=$?" >> "$RUNNER_TEMP/exits"
+            fi
+          done
+      - name: Gate
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          uv run python -m agent_evals.gate check --suite "$SUITE" \
+            $(cat "$RUNNER_TEMP/exits" 2>/dev/null) --summary "$GITHUB_STEP_SUMMARY" \
+            agent_evals/results/*.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evals-${{ env.SUITE }}-${{ github.run_id }}
+          path: agent_evals/results/*.jsonl
+          retention-days: 30
+          if-no-files-found: warn
+
+  gate:
+    needs: [changes, evals]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          RUN: ${{ needs.changes.outputs.run }}
+          FORK: ${{ needs.changes.outputs.fork }}
+          EVALS: ${{ needs.evals.result }}
+        run: |
+          if [ "$CHANGES" != success ]; then
+            echo "::error::The changes job did not succeed ($CHANGES), so the gate cannot tell whether evals were needed."
+            exit 1
+          fi
+          if [ "$RUN" != true ]; then
+            echo "Nothing relevant changed: evals skipped, gate green." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$FORK" = true ]; then
+            echo "::error::Evals need the ANTHROPIC_API_KEY secret, which pull requests from forks do not receive. A maintainer must push this branch to the repository, or run the Evals workflow by hand."
+            exit 1
+          fi
+          if [ "$EVALS" = success ]; then
+            exit 0
+          fi
+          echo "::error::Evals ended as '$EVALS'. See the evals job summary: regressions and infrastructure failures are listed apart."
+          exit 1

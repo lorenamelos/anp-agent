@@ -69,6 +69,25 @@ uv run python -m agent_evals.replay_guardrail --sensitivity
 
 Results go to `agent_evals/results/` (not committed).
 
+## The CI gate: `gate.py` and `gate_cases.yaml`
+
+`gate_cases.yaml` holds the gate's whole configuration:
+- the baseline: commit `567640b`, the two files in `baselines/`, k/n and the date;
+- the pull request subset (10 cases × 1, each with its reason);
+- the full suite's thresholds (v3 ≥ 60/63, agent-v1 ≥ 31/42; binomial, false alarm ≤ 5%);
+- the `--max-usd` caps.
+
+`gate.py` makes no API call. It gives the workflow the runner's arguments, and the cases to
+retry. It reads the result files, writes a markdown summary and exits 0 or 1. Regressions and
+infrastructure failures are listed apart, and a case that passed only on its retry is marked
+"passed on retry". `tests/test_gate.py` recomputes the subset's eligibility and the thresholds
+from the committed baseline files. See [docs/adr/0001-evals-gate-in-ci.md](../docs/adr/0001-evals-gate-in-ci.md).
+
+```bash
+uv run python -m agent_evals.gate args --suite subset --instrument v3
+uv run python -m agent_evals.gate check --suite full agent_evals/baselines/*.jsonl  # green
+```
+
 ## Latency: `latency_report.py` and `measure_startup.py`
 
 Offline, with no API calls. `latency_report.py` reads result files and prints the `seconds`
