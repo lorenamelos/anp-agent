@@ -31,9 +31,10 @@ jobs:
       run: ${{ steps.decide.outputs.run }}
       fork: ${{ steps.decide.outputs.fork }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0  # the base's history, for the diff below
+          persist-credentials: false
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -48,8 +49,13 @@ jobs:
             { echo "run=true"; echo "fork=false"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          fork=false
-          if [ "$HEAD_REPO" != "$REPO" ]; then fork=true; fi
+          # a fork's head may not be in this clone: decide before any diff; the gate job
+          # stops fork PRs with a message
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "Pull request from a fork ($HEAD_REPO)." >> "$GITHUB_STEP_SUMMARY"
+            { echo "run=true"; echo "fork=true"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           changed=$(git diff --name-only "$BASE...$HEAD")
           relevant=$(echo "$changed" | grep -E '^(src/|agent_evals/|vendor(/|$)|\.gitmodules$|pyproject\.toml$|uv\.lock$|\.github/workflows/evals\.yml$)' || true)
           if [ -n "$relevant" ]; then
@@ -59,7 +65,7 @@ jobs:
             echo "No change to the agent, the instrument or the dependencies." >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "fork=$fork" >> "$GITHUB_OUTPUT"
+          echo "fork=false" >> "$GITHUB_OUTPUT"
 
   evals:
     needs: changes
@@ -69,12 +75,12 @@ jobs:
     timeout-minutes: ${{ inputs.suite == 'full' && 45 || 15 }}
     env:
       SUITE: ${{ inputs.suite || 'subset' }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true  # vendor/anp-mcp: the eval instrument
-      - uses: astral-sh/setup-uv@v6
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -82,46 +88,60 @@ jobs:
         run: |
           echo "HF_HOME=$RUNNER_TEMP/hf" >> "$GITHUB_ENV"
           echo "revision=$(uv run python -c 'from anp_mcp.server import DATASET_REVISION as r; print(r)')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ runner.temp }}/hf
           key: hf-anp-oil-production-${{ steps.hf.outputs.revision }}
       - name: Run the evals
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set -uo pipefail
           for inst in v3 agent-v1; do
+            args=()
+            if out=$(uv run python -m agent_evals.gate args --suite "$SUITE" --instrument "$inst"); then
+              read -ra args <<< "$out"
+            fi
             # without arguments the runner would run its default, the paid full suite
-            if ! args=$(uv run python -m agent_evals.gate args --suite "$SUITE" --instrument "$inst") \
-                || [ -z "$args" ]; then
-              echo "--runner-exit $inst:args=1" >> "$RUNNER_TEMP/exits"
+            if [ "${#args[@]}" -eq 0 ]; then
+              echo "$inst:args=1" >> "$RUNNER_TEMP/exits"
               continue
             fi
-            uv run python -m agent_evals.run_agent_evals $args
-            echo "--runner-exit $inst=$?" >> "$RUNNER_TEMP/exits"
+            uv run python -m agent_evals.run_agent_evals "${args[@]}"
+            echo "$inst=$?" >> "$RUNNER_TEMP/exits"
           done
       - name: Retry the failed cases once
         if: env.SUITE == 'subset'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set -uo pipefail
           shopt -s nullglob
           for inst in v3 agent-v1; do
-            if ! args=$(uv run python -m agent_evals.gate retry-args --instrument "$inst" agent_evals/results/*.jsonl); then
-              echo "--runner-exit $inst:retry-args=1" >> "$RUNNER_TEMP/exits"
+            files=(agent_evals/results/*.jsonl)
+            if ! out=$(uv run python -m agent_evals.gate retry-args --instrument "$inst" "${files[@]}"); then
+              echo "$inst:retry-args=1" >> "$RUNNER_TEMP/exits"
               continue
             fi
-            if [ -n "$args" ]; then
-              uv run python -m agent_evals.run_agent_evals $args
-              echo "--runner-exit $inst:retry=$?" >> "$RUNNER_TEMP/exits"
+            args=()
+            read -ra args <<< "$out"
+            if [ "${#args[@]}" -gt 0 ]; then  # empty: nothing to retry
+              uv run python -m agent_evals.run_agent_evals "${args[@]}"
+              echo "$inst:retry=$?" >> "$RUNNER_TEMP/exits"
             fi
           done
       - name: Gate
         run: |
           set -uo pipefail
           shopt -s nullglob
-          uv run python -m agent_evals.gate check --suite "$SUITE" \
-            $(cat "$RUNNER_TEMP/exits" 2>/dev/null) --summary "$GITHUB_STEP_SUMMARY" \
-            agent_evals/results/*.jsonl
-      - uses: actions/upload-artifact@v4
+          exits=()
+          if [ -f "$RUNNER_TEMP/exits" ]; then mapfile -t exits < "$RUNNER_TEMP/exits"; fi
+          flags=()
+          for e in "${exits[@]}"; do flags+=(--runner-exit "$e"); done
+          files=(agent_evals/results/*.jsonl)
+          uv run python -m agent_evals.gate check --suite "$SUITE" "${flags[@]}" \
+            --summary "$GITHUB_STEP_SUMMARY" "${files[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
           name: evals-${{ env.SUITE }}-${{ github.run_id }}

@@ -169,8 +169,16 @@ def test_full_suite_with_missing_answers_is_infrastructure():
     records = full_records("v3", V3, 0)[:-2] + full_records("agent-v1", A1, 0)
     v = full_verdict(CONFIG, records, [], {}, cases_of=cases_of)
     assert not v.green and not v.regressions
-    assert v.infrastructure == [("v3: 2/63 answers missing (--max-usd cut the run, or the "
-                                "runner stopped): q21 r1, q21 r2")]
+    assert v.infrastructure == [("v3: incomplete run, 2/63 answers missing (--max-usd cut the "
+                                 "run, or the runner stopped): q21 r1, q21 r2")]
+
+
+def test_full_suite_missing_answers_that_cannot_save_it_is_also_a_regression():
+    records = full_records("v3", V3, 6)[:-1] + full_records("agent-v1", A1, 0)
+    v = full_verdict(CONFIG, records, [], {}, cases_of=cases_of)
+    # 56 passed and 1 missing: below 60 even if the missing answer had passed
+    assert v.regressions == ["v3: 56/63 passed, below the threshold of 60/63"]
+    assert v.infrastructure[0].startswith("v3: incomplete run, 1/63 answers missing")
 
 
 # Files.
@@ -197,3 +205,14 @@ def test_main_exit_codes_and_summary(tmp_path, capsys):
     assert main(["check", "--suite", "subset", str(tmp_path / "empty.jsonl")]) == 1
     assert "Evals gate (subset): red" in capsys.readouterr().out
     assert main(["check", "--suite", "subset", "--runner-exit", "v3=x", str(good)]) == 1
+
+
+@pytest.mark.parametrize("suite", ["subset", "full"])
+def test_check_without_any_result_file_is_an_incomplete_run(suite, tmp_path, monkeypatch):
+    monkeypatch.setattr("agent_evals.gate.instrument_cases", cases_of)
+    out = tmp_path / "summary.md"
+    assert main(["check", "--suite", suite, "--summary", str(out)]) == 1
+    text = out.read_text()
+    assert text.startswith(f"# Evals gate ({suite}): red")
+    assert "**Infrastructure failures**" in text and "incomplete run" in text
+    assert "**Regressions**" not in text

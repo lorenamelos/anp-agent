@@ -113,8 +113,8 @@ def case_outcome(instrument: str, case: str, first: dict | None,
     """The subset rule for one case: its first answer, then its retry if it failed."""
     if first is None:
         return Outcome(instrument, case, "infrastructure",
-                       "missing: no answer recorded (--max-usd cut the run, or the runner "
-                       "stopped)")
+                       "missing: incomplete run, no answer recorded (--max-usd cut the run, "
+                       "or the runner stopped)")
     if first.get("passed"):
         return Outcome(instrument, case, "passed", records=[first])
     if retry is None:
@@ -175,13 +175,16 @@ def full_verdict(config: dict, records: list[dict], problems: list[str],
         expected = [(c, k) for c in cases_of(instrument) for k in range(repeats)]
         missing = [f"{c} r{k}" for c, k in expected if (c, k) not in seen]
         passed = sum(1 for r in mine if r.get("passed"))
+        unjudged = [r for r in mine if infra_reason(r)]
         if missing:
-            infra.append(f"{instrument}: {len(missing)}/{len(expected)} answers missing "
-                         f"(--max-usd cut the run, or the runner stopped): "
+            infra.append(f"{instrument}: incomplete run, {len(missing)}/{len(expected)} answers "
+                         f"missing (--max-usd cut the run, or the runner stopped): "
                          f"{', '.join(missing[:10])}{' ...' if len(missing) > 10 else ''}")
         infra += [f"{instrument} {r.get('case')} r{r.get('repeat')}: {infra_reason(r)}"
-                  for r in mine if infra_reason(r)]
-        if passed < minimum:
+                  for r in unjudged]
+        # a regression only if the threshold is missed even with every missing or unjudged
+        # answer counted as a pass; otherwise the infrastructure failure alone decides
+        if passed + len(missing) + len(unjudged) < minimum:
             regressions.append(f"{instrument}: {passed}/{len(expected)} passed, below the "
                                f"threshold of {minimum}/{len(expected)}")
         sections.append(full_table(instrument, mine, passed, minimum, len(expected)))

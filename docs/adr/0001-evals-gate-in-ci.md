@@ -104,7 +104,10 @@ or red.
 
   Forks receive no secret, and the message says what to do. A `paths:` filter on the
   trigger would leave a required check pending forever.
-- The key is `ANTHROPIC_API_KEY`, kept in a GitHub Environment named `evals`.
+- The key is `ANTHROPIC_API_KEY`, kept in a GitHub Environment named `evals`. Only the two
+  steps that call the runner receive it.
+- The actions are pinned to full commit SHAs, with the release tag in a comment.
+- Checkouts do not keep the GitHub token (`persist-credentials: false`).
 - A new push to a PR cancels the previous run.
 - The jobs time out after 15 min (subset) or 45 min (full).
 - The Hugging Face cache is kept between runs, keyed by the dataset revision.
