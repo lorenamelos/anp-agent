@@ -68,3 +68,17 @@ uv run python -m agent_evals.replay_guardrail --sensitivity
 ```
 
 Results go to `agent_evals/results/` (not committed).
+
+## Latency: `latency_report.py` and `measure_startup.py`
+
+Offline, with no API calls. `latency_report.py` reads result files and prints the `seconds`
+percentiles (with a bootstrap interval for the p95), the counts above 20/25/29 s, statuses,
+call distributions and the slowest answers. It also writes an ECDF (Plotly HTML) to
+`agent_evals/results/`. `measure_startup.py` times the import and the server start in new
+processes, and with `--replay` it times the recorded anp-mcp calls. See
+`docs/latency-baseline.md`.
+
+```bash
+uv run python -m agent_evals.latency_report agent_evals/results/<run>.jsonl [...]
+uv run python -m agent_evals.measure_startup -n 5 --replay agent_evals/results/<run>.jsonl
+```
