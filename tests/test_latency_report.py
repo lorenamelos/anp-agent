@@ -5,6 +5,7 @@ import pytest
 
 from agent_evals.latency_report import (
     bootstrap_ci,
+    bootstrap_ci_by_case,
     by_value,
     distribution,
     is_timeout,
@@ -38,6 +39,27 @@ def test_bootstrap_ci_is_seeded_and_brackets_the_estimate():
     assert bootstrap_ci([5.0] * 10, n=200) == (5.0, 5.0)
 
 
+def test_bootstrap_by_case_keeps_repeats_together():
+    # two cases, three repeats each: any resample is a multiset of whole cases, so the p95
+    # can only come from {1,1,1,...} or {9,9,9,...} or a mix of the two blocks
+    rows = [row(1, case="a", repeat=i) for i in range(3)] + \
+           [row(9, case="b", repeat=i) for i in range(3)]
+    lo, hi = bootstrap_ci_by_case(rows, n=2000)
+    assert (lo, hi) == bootstrap_ci_by_case(rows, n=2000) == (1.0, 9.0)
+    # same case id under two instruments is two cases
+    other = [{**r, "instrument": "agent-v1"} for r in rows[:3]]
+    assert bootstrap_ci_by_case(rows[:3] + other, n=200) == (1.0, 1.0)
+
+
+def test_by_case_is_wider_than_by_answer_when_repeats_correlate():
+    rng = np.random.default_rng(2)
+    rows = [row(float(base + rng.normal(0, 0.3)), case=f"c{k}", repeat=i)
+            for k, base in enumerate(rng.gamma(2, 3, size=20)) for i in range(3)]
+    clo, chi = bootstrap_ci_by_case(rows, n=2000)
+    alo, ahi = bootstrap_ci([r["seconds"] for r in rows], n=2000)
+    assert chi - clo > ahi - alo
+
+
 def test_over_is_strict():
     assert over([19.9, 20.0, 20.1, 29.0, 30], (20, 29)) == {20: 3, 29: 1}
 
@@ -69,7 +91,8 @@ def test_main_prints_each_file_and_the_pool(tmp_path, capsys):
     paths = []
     for name, secs in (("a.jsonl", [1, 2, 3]), ("b.jsonl", [10, 21, 30])):
         p = tmp_path / name
-        p.write_text("".join(json.dumps(row(s)) + "\n" for s in secs))
+        p.write_text("".join(json.dumps(row(s, case=f"{name}{k}")) + "\n"
+                             for k, s in enumerate(secs)))
         paths.append(str(p))
     main([*paths, "--html", str(tmp_path / "ecdf.html")])
     out = capsys.readouterr().out

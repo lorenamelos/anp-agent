@@ -30,8 +30,12 @@ Questions ran one at a time against one long-lived anp-mcp server.
 - Grading, API Gateway, the Lambda runtime and its cold start.
 
 **Statistics.** `agent_evals/latency_report.py`: percentiles with numpy, method `linear`;
-the 95% interval of the p95 is a percentile bootstrap over answers (10,000 resamples,
-seed 0). The two instruments are pooled for latency only. Pooled numbers are never an
+the 95% interval of the p95 is a percentile bootstrap (10,000 resamples, seed 0), done two
+ways. **By case** draws cases with replacement and keeps the three repeats of each drawn case
+together. **By answer** draws single answers. The by-case interval is the honest one: the
+three repeats of a case share the question and the tool path, so they are not three
+independent samples, and resampling answers treats them as if they were, which makes the
+interval too narrow. The by-answer interval is shown only for comparison. The two instruments are pooled for latency only. Pooled numbers are never an
 accuracy figure.
 
 ```bash
@@ -42,11 +46,11 @@ HF_HUB_OFFLINE=1 uv run python -m agent_evals.measure_startup -n 5 --replay <the
 
 ## Seconds per answer
 
-| Set | n | p50 | p90 | p95 | p95 95% CI | max |
-|---|---|---|---|---|---|---|
-| v3 | 63 | 5.3 | 7.8 | 8.8 | 7.7–10.0 | 11.0 |
-| agent-v1 | 42 | 6.4 | 13.5 | 16.0 | 12.7–23.6 | 23.8 |
-| pooled (latency only) | 105 | 5.5 | 11.2 | 13.3 | 11.0–16.1 | 23.8 |
+| Set | n (cases) | p50 | p90 | p95 | p95 95% CI, by case | p95 95% CI, by answer | max |
+|---|---|---|---|---|---|---|---|
+| v3 | 63 (21) | 5.3 | 7.8 | 8.8 | 7.1–10.0 | 7.7–10.0 | 11.0 |
+| agent-v1 | 42 (14) | 6.4 | 13.5 | 16.0 | 11.3–23.6 | 12.7–23.6 | 23.8 |
+| pooled (latency only) | 105 (35) | 5.5 | 11.2 | 13.3 | 8.7–18.7 | 11.0–16.1 | 23.8 |
 
 | Over | v3 | agent-v1 | pooled |
 |---|---|---|---|
@@ -152,8 +156,8 @@ code.
 ## Limits
 
 - n is small: 105 answers from 35 questions. The three repeats of a case are not
-  independent: a05 supplies the three slowest answers in agent-v1. The bootstrap resamples
-  answers, not cases, so its intervals are too narrow, most of all in the tail.
+  independent: a05 supplies the three slowest answers in agent-v1. The by-case bootstrap
+  accounts for that, but with 14–35 cases its intervals are still rough.
 - Network: the LLM calls went from Brazil, not us-east-1. The tool calls' Hub checks went from
   the same place, and from a Lambda they would cost a different amount.
 - One evening (2026-11-25, UTC), sequential questions, one machine. API load at other times
@@ -168,12 +172,13 @@ code.
 | p95 ≤ 20 s, tail above 27 s | synchronous + (a) raise the integration timeout through a quota request or (b) `question_timeout_s` ~25 s in the Lambda with the existing emergency answer |
 | p95 > 20 s | asynchronous (POST creates a job, GET polls), or a quota increase if only slightly above |
 
-**Applies: row 1.** Pooled p95 = 13.3 s (n = 105; 95% CI 11.0–16.1 s) ≤ 20 s, and
+**Applies: row 1.** Pooled p95 = 13.3 s (n = 105 from 35 cases; 95% CI by case 8.7–18.7 s) ≤ 20 s, and
 max = 23.8 s ≤ 27 s. Each instrument alone gives the same row: v3 p95 8.8 s, max 11.0 s
 (n = 63); agent-v1 p95 16.0 s, max 23.8 s (n = 42).
 
 Facts that weigh on this choice:
-- agent-v1's p95 interval reaches 23.6 s, above 20 s. For the multi-step questions,
+- The pooled by-case interval stays below 20 s (upper bound 18.7 s). agent-v1's interval
+  reaches 23.6 s by either method, above 20 s. For the multi-step questions,
   n = 42 cannot rule out a p95 above the threshold.
 - The maximum leaves 3.2 s below 27 s and 5.2 s below 29 s. It comes from one case (a05),
   and it was measured from Brazil.

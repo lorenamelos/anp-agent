@@ -2,8 +2,10 @@
 
 `seconds` is the wall-clock time of one `answer()` call in run_agent_evals: the graph from
 the question to the final text, LLM and tool calls included, the grader excluded, the server
-already started. Percentiles use numpy's "linear" method; the 95% interval of the p95 is a
-percentile bootstrap over answers with a fixed seed.
+already started. Percentiles use numpy's "linear" method. The 95% interval of the p95 is a
+percentile bootstrap with a fixed seed, shown two ways: resampling cases, with a case's
+repeats kept together (the one to read: repeats of a case are not independent), and
+resampling answers (narrower, for comparison).
 
     uv run python -m agent_evals.latency_report agent_evals/results/<run>.jsonl [...]
 
@@ -45,7 +47,25 @@ def bootstrap_ci(seconds: list[float], q: float = 95, n: int = BOOT_N, seed: int
     a = np.asarray(seconds, dtype=float)
     rng = np.random.default_rng(seed)
     samples = rng.choice(a, size=(n, a.size), replace=True)
-    stats = np.percentile(samples, q, axis=1, method=METHOD)
+    return _interval(np.percentile(samples, q, axis=1, method=METHOD), level)
+
+
+def bootstrap_ci_by_case(rows: list[dict], q: float = 95, n: int = BOOT_N,
+                         seed: int = BOOT_SEED, level: float = BOOT_LEVEL) -> tuple[float, float]:
+    """Percentile bootstrap interval of the q-th percentile, resampling cases with
+    replacement and taking all repeats of each drawn case together."""
+    groups: dict[tuple, list[float]] = {}
+    for r in rows:
+        groups.setdefault((r.get("instrument"), r["case"]), []).append(r["seconds"])
+    cases = [np.asarray(v, dtype=float) for v in groups.values()]
+    rng = np.random.default_rng(seed)
+    picks = rng.integers(0, len(cases), size=(n, len(cases)))
+    stats = np.array([np.percentile(np.concatenate([cases[i] for i in pick]), q, method=METHOD)
+                      for pick in picks])
+    return _interval(stats, level)
+
+
+def _interval(stats: np.ndarray, level: float) -> tuple[float, float]:
     tail = (1 - level) / 2 * 100
     lo, hi = np.percentile(stats, (tail, 100 - tail), method=METHOD)
     return float(lo), float(hi)
@@ -96,15 +116,18 @@ def section(title: str, rows: list[dict]) -> str:
     s = [r["seconds"] for r in rows]
     n = len(s)
     p = percentiles(s)
-    lo, hi = bootstrap_ci(s)
+    clo, chi = bootstrap_ci_by_case(rows)
+    alo, ahi = bootstrap_ci(s)
+    n_cases = len({(r.get("instrument"), r["case"]) for r in rows})
     lines = [f"## {title}", "",
-             (f"n = {n} answers. Percentiles: numpy, method={METHOD}. "
-              f"p95 interval: {BOOT_LEVEL:.0%} percentile bootstrap, {BOOT_N} resamples, "
-              f"seed {BOOT_SEED}."), "",
-             "| n | p50 (s) | p90 (s) | p95 (s) | p95 95% CI (s) | max (s) |",
-             "|---|---|---|---|---|---|",
+             (f"n = {n} answers from {n_cases} cases. Percentiles: numpy, method={METHOD}. "
+              f"p95 intervals: {BOOT_LEVEL:.0%} percentile bootstrap, {BOOT_N} resamples, "
+              f"seed {BOOT_SEED}, resampling cases (repeats together) or answers."), "",
+             ("| n | p50 (s) | p90 (s) | p95 (s) | p95 95% CI, by case (s) | "
+              "p95 95% CI, by answer (s) | max (s) |"),
+             "|---|---|---|---|---|---|---|",
              (f"| {n} | {p['p50']:.1f} | {p['p90']:.1f} | {p['p95']:.1f} | "
-              f"{lo:.1f}–{hi:.1f} | {p['max']:.1f} |"), "",
+              f"{clo:.1f}–{chi:.1f} | {alo:.1f}–{ahi:.1f} | {p['max']:.1f} |"), "",
              "| Over | Answers |", "|---|---|"]
     lines += [f"| > {t} s | {_frac(c, n)} |" for t, c in over(s).items()]
     lines += ["", "| Status | Answers |", "|---|---|"]
