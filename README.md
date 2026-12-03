@@ -249,10 +249,14 @@ API key.
 
 ### Evals in CI
 
-A second workflow, `.github/workflows/evals.yml`, runs the real evals as a gate on pull
-requests to `main`. It runs only when a PR touches the agent, the instrument or the
-dependencies. Its rules are in `agent_evals/gate_cases.yaml`, and the reasons behind them are
-in [docs/adr/0001-evals-gate-in-ci.md](docs/adr/0001-evals-gate-in-ci.md).
+A second workflow, `.github/workflows/evals.yml`, runs the real evals as a gate on every pull
+request to `main` that touches the agent, the instrument or the dependencies. `main` accepts
+changes only through pull requests, with the `test` and `gate` checks required. The gate's
+rules are in `agent_evals/gate_cases.yaml`, and the reasons behind them are in
+[docs/adr/0001-evals-gate-in-ci.md](docs/adr/0001-evals-gate-in-ci.md).
+
+The first gated run, on PR #1, passed 10/10 cases for US$ 0.089
+([run](https://github.com/lorenamelos/anp-agent/actions/runs/46785194203)).
 
 - **Pull request:**
   - Runs 10 cases (5 from v3, 5 from agent-v1), 1 repeat each. All 10 passed 3/3 in the
