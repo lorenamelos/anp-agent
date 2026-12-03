@@ -32,7 +32,9 @@ agent fields: `answer_full`, `status`, `regenerated`, `draft_before_regen` (the 
 when the answer was regenerated), `ungrounded_before_regen`, `ungrounded_final`, `removed`,
 `budget_reached`, `token_limited`, `not_executed`, `tool_calls_used`,
 `calculator_calls_used`, `llm_calls`, `tokens_used`, `llm_log` (per LLM call: mode,
-projected prompt, actual prompt, every token kind) and `agent_commit`.
+projected prompt, actual prompt, every token kind, seconds), `agent_commit` and
+`request_log`, the request-log/v1 record of the answer (latency per stage, guardrail,
+outcome; see [docs/observability.md](../docs/observability.md)).
 
 A data question passes the harness's tool check only with an anp-mcp call; a calculator call
 alone does not count.
@@ -101,4 +103,3 @@ processes, and with `--replay` it times the recorded anp-mcp calls. See
 uv run python -m agent_evals.latency_report agent_evals/results/<run>.jsonl [...]
 uv run python -m agent_evals.measure_startup -n 5 --replay agent_evals/results/<run>.jsonl
 ```
-

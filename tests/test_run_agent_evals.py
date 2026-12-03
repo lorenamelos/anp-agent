@@ -45,6 +45,9 @@ def test_agent_fields():
     assert agent_fields({**RESULT, "regen_count": 0}, "abc1234")["draft_before_regen"] is None
     assert f["ungrounded_final"] == [] and f["agent_commit"] == "abc1234"
     assert f["answer_full"].endswith("Fontes: field_group_production(BÚZIOS)")
+    assert f["request_log"] is None  # results from before the request log
+    assert agent_fields({**RESULT, "request_log": {"schema": "request-log/v1"}},
+                        "abc1234")["request_log"] == {"schema": "request-log/v1"}
 
 
 def test_solver_cost_in_the_harness_costs_matches_ours():

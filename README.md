@@ -80,7 +80,11 @@ echo 'ANTHROPIC_API_KEY=...' > .env                # never committed (.gitignore
 uv run anp-agent "Quais os 5 campos que mais cresceram nos últimos 6 meses?"
 uv run anp-agent -v "How much did Búzios produce in September 2026?"   # + run summary on stderr
 uv run anp-agent --json "Bacalhau cresceu? Quanto?"                    # the whole result record
+uv run anp-agent --log-request "Bacalhau cresceu?"                     # + one JSON log line on stderr
 ```
+
+Every question also produces one structured log line (`request-log/v1`: tool calls, tokens,
+cost, latency per stage, guardrail, outcome); see [docs/observability.md](docs/observability.md).
 
 The first run downloads the anp-mcp dataset (version `v2026.09`) from the Hugging Face Hub.
 Exit codes: 0 answered (also when redacted or limited by the budget), 1 the question failed,
