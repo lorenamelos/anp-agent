@@ -24,13 +24,16 @@ PRICING = Path(__file__).resolve().parents[2] / "vendor" / "anp-mcp" / "evals" /
 CACHE = {"type": "ephemeral"}
 
 
-def make_llm(settings: Settings) -> BaseChatModel:
+def make_llm(settings: Settings, api_key: str | None = None) -> BaseChatModel:
+    """`api_key` is passed to the SDK as is (the Lambda reads it from SSM and keeps it out of
+    the environment); without it, the SDK reads ANTHROPIC_API_KEY."""
     if settings.provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        # The API key is read by the SDK from ANTHROPIC_API_KEY. The SDK retries 429/5xx twice.
+        # The SDK retries 429/5xx twice.
+        key = {"api_key": api_key} if api_key is not None else {}
         return ChatAnthropic(model=settings.model, max_tokens=settings.max_output_tokens,
-                             max_retries=2, timeout=settings.question_timeout_s)
+                             max_retries=2, timeout=settings.question_timeout_s, **key)
     raise ValueError(f"unknown provider {settings.provider!r}")  # Settings validates it
 
 
@@ -43,9 +46,14 @@ def usage_of(message: AIMessage) -> Usage:
     return Usage.from_raw(message.response_metadata.get("usage"))
 
 
-def load_prices(path: Path = PRICING) -> dict[str, dict[str, float]]:
-    """USD per million tokens, by model; empty if the vendored file is not there."""
-    return yaml.safe_load(path.read_text()) if path.exists() else {}
+def load_prices(path: Path = PRICING, required: bool = False) -> dict[str, dict[str, float]]:
+    """USD per million tokens, by model; empty if the file is not there. The default path is
+    the vendored file in a source checkout; an installed package (the Lambda image) passes its
+    own path with `required=True`, which raises instead of recording every cost as 0.0."""
+    prices = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
+    if required and not prices:
+        raise FileNotFoundError(f"no prices in {path}")
+    return prices
 
 
 def usd(usage: Usage, model: str, prices: dict[str, dict[str, float]]) -> float | None:

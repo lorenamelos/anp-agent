@@ -49,6 +49,23 @@ def test_make_llm():
     assert (llm.model, llm.max_tokens, llm.max_retries) == ("claude-sonnet-5-5", 1000, 2)
 
 
+def test_make_llm_api_key_is_passed_or_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-from-env")
+    passed = make_llm(Settings(), api_key="sk-ant-passed")
+    assert passed.anthropic_api_key.get_secret_value() == "sk-ant-passed"
+    assert make_llm(Settings()).anthropic_api_key.get_secret_value() == "sk-ant-from-env"
+
+
+def test_load_prices_required(tmp_path):
+    assert load_prices(tmp_path / "missing.yaml") == {}
+    with pytest.raises(FileNotFoundError, match="no prices"):
+        load_prices(tmp_path / "missing.yaml", required=True)
+    (tmp_path / "empty.yaml").write_text("")
+    with pytest.raises(FileNotFoundError, match="no prices"):
+        load_prices(tmp_path / "empty.yaml", required=True)
+    assert "claude-haiku-5-5" in load_prices(required=True)
+
+
 def test_usage_comes_from_the_raw_block_not_usage_metadata(fake_api):
     sent = fake_api(fake_response())
     msg = invoke(make_llm(Settings()))

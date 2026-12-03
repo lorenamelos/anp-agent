@@ -295,7 +295,12 @@ def redact_node(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
 
 
 def finalize(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
-    ctx = runtime.context
+    return finish(runtime.context, state, emergency_answer=state["no_llm"])
+
+
+def finish(ctx: AgentContext, state: AgentState | dict, emergency_answer: bool) -> dict:
+    """The answer, status and notices from the draft. Also used outside the graph, for the
+    emergency answer after a question timeout."""
     lang = state["language"]
     if state["unavailable"]:
         return {"answer": prompts.UNAVAILABLE[lang], "status": "tool_unavailable", "notices": []}
@@ -303,8 +308,8 @@ def finalize(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
     draft = state.get("draft", "")
     report = check(draft, provenance(ctx, state["question"], records))
     # the emergency answer lists what was left out itself: no R4 notice on top of it
-    not_executed = [] if state["no_llm"] else state["not_executed"]
-    token_limited = state["token_limited"] and not state["no_llm"]
+    not_executed = [] if emergency_answer else state["not_executed"]
+    token_limited = state["token_limited"] and not emergency_answer
     budget = footer.budget_notice(not_executed, token_limited, lang)
     recent = (footer.recent_notice(ctx.toolbox.latest_month, lang)
               if ctx.toolbox.latest_month
@@ -312,7 +317,7 @@ def finalize(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
     answer = footer.finalize(draft, language=lang, calls=as_calls(records), report=report,
                              removed=state["removed"], latest_month=ctx.toolbox.latest_month,
                              not_executed=not_executed, token_limited=token_limited)
-    if budget or state["no_llm"]:
+    if budget or emergency_answer:
         status = "budget_reached"
     elif state["removed"]:
         status = "redacted"
@@ -375,8 +380,9 @@ GRAPH = build_graph()
 async def answer(question: str, ctx: AgentContext,
                  request_id: str | None = None) -> dict[str, Any]:
     """Run one question. Never raises for the per-question failures of design section 2:
-    a wall-clock timeout, the recursion backstop or an API error give status "error" with the
-    partial state.
+    the recursion backstop or an API error give status "error" with the partial state. A
+    wall-clock timeout gives the emergency answer from the tool results already obtained
+    (status "budget_reached", error_kind "timeout"), or status "error" if there are none.
 
     Every call also produces one request-log/v1 record (anp_agent.request_log): returned
     under "request_log" with "request_id" (given, e.g. the Lambda's, or a new uuid4),
@@ -403,8 +409,7 @@ async def _run(question: str, ctx: AgentContext) -> dict[str, Any]:
                     config={"recursion_limit": ctx.settings.recursion_limit}):
                 state = values
     except TimeoutError:
-        return {**state, "status": "error", "error_kind": "timeout",
-                "error": f"question timed out after {ctx.settings.question_timeout_s:g} s"}
+        return timed_out(ctx, state)
     except GraphRecursionError:
         return {**state, "status": "error", "error_kind": "recursion_limit",
                 "error": "recursion limit reached"}
@@ -412,3 +417,17 @@ async def _run(question: str, ctx: AgentContext) -> dict[str, Any]:
         return {**state, "status": "error", "error_kind": "exception",
                 "error": f"{type(e).__name__}: {e}"}
     return state
+
+
+def timed_out(ctx: AgentContext, state: dict[str, Any]) -> dict[str, Any]:
+    """The question's time ran out. With tool results already obtained, the emergency answer
+    lists them (design, section 3), with its sources footer; otherwise status "error"."""
+    error = {"error_kind": "timeout",
+             "error": f"question timed out after {ctx.settings.question_timeout_s:g} s"}
+    records = state.get("tool_records", [])
+    if state.get("unavailable") or not any(r["status"] == "ok" for r in records):
+        return {**state, "status": "error", **error}
+    draft = emergency.render(records, state["not_executed"], state["token_limited"],
+                             state["language"], timed_out=True)
+    state = {**state, "draft": draft, "removed": []}
+    return {**state, **finish(ctx, state, emergency_answer=True), **error}

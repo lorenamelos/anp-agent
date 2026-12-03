@@ -44,7 +44,7 @@ question (Portuguese or English).
 | **R1** Provenance | Every number must come from a tool result of this question, the question itself, the server instructions, a conversion constant, or a `calculate` result whose inputs passed the same check. Checked in code (`guardrail/`), not only asked for in the prompt. |
 | **R2** History vs forecast | Out of scope in v1: there is no forecast tool, so forecasts are declined. |
 | **R3** Tool gap | When no tool covers the question (gas, royalties, prices, forecasts), the model is told to say so instead of answering from memory. This rule is in the prompt and the server's instructions; R1 catches the numbers such an answer would invent, not the wording. |
-| **R4** Budget | Per question: 6 anp-mcp calls, 4 calculator calls, 10 LLM calls and a hard limit of 40,000 tokens (input, output, cache read and cache write alike), projected before each LLM call. When a limit is hit, the model answers with what it has and a notice says what was not done. USD is recorded, never a limit. |
+| **R4** Budget | Per question: 6 anp-mcp calls, 4 calculator calls, 10 LLM calls and a hard limit of 40,000 tokens (input, output, cache read and cache write alike), projected before each LLM call. When a limit is hit, the model answers with what it has and a notice says what was not done. If the question's time limit runs out after some tool results came back, the answer lists those values, written by code, with their sources; with no results yet, it is an error. USD is recorded, never a limit. |
 | **R5** Revisions | When the answer uses any of the dataset's last 3 months, a notice says ANP may still revise them. |
 
 ## How it works
@@ -66,7 +66,7 @@ start ─> agent ⇄ tools              anp-mcp over stdio, and the local calcul
 | `mcp_client.py` | `AnpToolbox`: stdio client, version check, warm-up, timeouts, one restart |
 | `budget.py`, `config.py` | Token accounting, the projection before each call, the call caps; settings |
 | `llm.py` | The provider switch; usage from the raw API `usage` block |
-| `footer.py`, `prompts.py`, `emergency.py` | Deterministic texts in pt/en; the system prompt; the answer when no LLM call fits |
+| `footer.py`, `prompts.py`, `emergency.py` | Deterministic texts in pt/en; the system prompt; the answer when no LLM call fits or the time runs out |
 
 ## Quick start
 

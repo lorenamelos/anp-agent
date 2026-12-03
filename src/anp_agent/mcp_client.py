@@ -94,6 +94,12 @@ class AnpToolbox:
                 with contextlib.suppress(BaseException):
                     await owner
 
+    @property
+    def available(self) -> bool:
+        """False once the toolbox gave up on the server: every later call fails fast. A
+        long-lived caller (the Lambda) then closes it and starts a new one."""
+        return not self._unavailable
+
     async def call(self, name: str, args: dict, call_id: str = "") -> ToolRecord:
         """Run one tool call; never raises for tool, timeout or transport failures."""
         if self._unavailable:
