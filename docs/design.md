@@ -343,7 +343,7 @@ async with AnpToolbox.start(settings) as toolbox:     # one per process (CLI run
 | Tool call exceeds timeout (default 20 s) | `asyncio.timeout` around `call_tool` | `tool_result` "timed out", status `timeout`, no automatic retry | yes |
 | Transport broken (child died, broken pipe, EOF) | exception from the session | Restart the server once and retry that call once (tools are read-only, so retry is safe). If it fails again: the record's status is `transport_error`, later calls fail fast with the same status, and the question's status is `tool_unavailable`, with a deterministic answer "could not reach the data" and no LLM-generated numbers | yes, once |
 | Anthropic API 429 / 5xx | SDK | SDK retries (`max_retries=2`); then status `error` | no |
-| Whole question exceeds wall-clock limit (default 120 s) | `asyncio.timeout` around the graph run | status `error`, partial state logged | n/a |
+| Whole question exceeds wall-clock limit (default 120 s) | `asyncio.timeout` around the graph run | With tool results already obtained: the emergency answer (section 3) with its sources footer, status `budget_reached`, `error_kind` `timeout`. Without them: status `error`. The partial state is logged either way | n/a |
 
 ## 3. Budget control (R4)
 
@@ -392,12 +392,13 @@ projected >  limit            -> no LLM call: deterministic answer from the tool
                                  obtained (emergency.py, below) and what was not done
 ```
 
-**The emergency answer** (no LLM call fits; D25) is written by code, with no raw JSON: one
+**The emergency answer** (no LLM call fits, or the question's time runs out after some tool
+results came back; D25) is written by code, with no raw JSON: one
 sentence saying the limit was reached; what the data obtained shows, as each successful
 call's own values, labelled and with units in the question's language (a time series shows
 its latest 12 rows, a ranking its top 12, with a count of the rows left out); then the
-queries made and those left out (refused calls, and the conclusion when the token limit was
-the cause). Every value is a tool result's leaf, so the guardrail grounds all of them (tested
+queries made and those left out (refused calls, and the conclusion when the token or the
+time limit was the cause). Every value is a tool result's leaf, so the guardrail grounds all of them (tested
 on the real a03 and a05 records of the first agent-v1 run). The R4 notice is not added on top,
 since the answer already lists what was left out.
 

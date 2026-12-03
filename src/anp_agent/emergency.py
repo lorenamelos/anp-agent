@@ -1,5 +1,6 @@
-"""The answer when no LLM call fits the budget (design, section 3): deterministic, readable,
-and made only of values the tools returned.
+"""The answer when no LLM call fits the budget, or the question's time runs out after some
+tool results came back (design, section 3): deterministic, readable, and made only of values
+the tools returned.
 
     one sentence saying the limit was reached
     what the data obtained shows: each successful call's values, labelled, with units
@@ -37,6 +38,7 @@ TEXT = {
         "more": "(+{n} linhas seguintes omitidas)",
         "empty": "sem dados",
         "answer": "a conclusão da resposta (limite de tokens)",
+        "answer_time": "a conclusão da resposta (limite de tempo)",
     },
     "en": {
         "intro": ("The per-question limit was reached before the answer was finished. These "
@@ -49,12 +51,13 @@ TEXT = {
         "more": "(+{n} more rows omitted)",
         "empty": "no data",
         "answer": "the conclusion of the answer (token limit)",
+        "answer_time": "the conclusion of the answer (time limit)",
     },
 }
 
 
 def render(records: list[ToolRecord], not_executed: list[dict], token_limited: bool,
-           language: str) -> str:
+           language: str, timed_out: bool = False) -> str:
     t = TEXT[language]
     lines = [t["intro"], "", t["shows"]]
     for r in records:
@@ -65,7 +68,9 @@ def render(records: list[ToolRecord], not_executed: list[dict], token_limited: b
             lines += [f"  - {row}" for row in rows]
     made = [footer.describe_call(r, language) for r in records]
     left = [footer.describe_call(c, language) for c in not_executed]
-    if token_limited:
+    if timed_out:
+        left.append(t["answer_time"])
+    elif token_limited:
         left.append(t["answer"])
     lines += ["", f"{t['made']} {'; '.join(made) or t['none']}",
               f"{t['left']} {'; '.join(left) or t['none']}"]

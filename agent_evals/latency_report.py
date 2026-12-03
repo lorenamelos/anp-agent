@@ -93,13 +93,14 @@ def by_value(rows: list[dict], key: str = "llm_calls") -> dict[int, dict]:
 
 
 def is_timeout(row: dict) -> bool:
-    """The question hit question_timeout_s (graph.answer's error text)."""
-    return row.get("status") == "error" and "timed out" in (row.get("error") or "")
+    """The question hit question_timeout_s (graph.answer's error text): status "error", or
+    "budget_reached" with the emergency answer when tool results had come back."""
+    return "timed out" in (row.get("error") or "")
 
 
 def statuses(rows: list[dict]) -> dict[str, int]:
     counts = dict(sorted(Counter(r.get("status") for r in rows).items()))
-    return {**counts, "error: question timeout": sum(map(is_timeout, rows))}
+    return {**counts, "question timeout (any status)": sum(map(is_timeout, rows))}
 
 
 def tools_called(row: dict) -> str:

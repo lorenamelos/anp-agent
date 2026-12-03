@@ -72,7 +72,7 @@ outcome. The decision and its alternatives are in
 | `budget_reached` | bool | `status == "budget_reached"` |
 | `token_limited` | bool | The token limit shaped the answer |
 | `no_llm` | bool | No LLM call fitted: the deterministic answer from the tool results |
-| `error_kind` | str \| null | `timeout`, `recursion_limit` or `exception` |
+| `error_kind` | str \| null | `timeout`, `recursion_limit` or `exception`. A `timeout` after tool results came back has status `budget_reached` (the emergency answer); without them, `error`. |
 | `error` | str \| null | Error text, cut at 200 characters |
 | `answer_chars` | int | Length of the final answer |
 | `notices` | int | Notices above the sources footer |

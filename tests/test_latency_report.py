@@ -75,10 +75,11 @@ def test_distributions_and_groups():
 
 def test_statuses_count_question_timeouts():
     rows = [row(3), row(120, status="error", error="question timed out after 120 s"),
-            row(1, status="error", error="APIError: overloaded"), row(8, status="budget_reached")]
-    assert is_timeout(rows[1]) and not is_timeout(rows[2])
-    assert statuses(rows) == {"answered": 1, "budget_reached": 1, "error": 2,
-                              "error: question timeout": 1}
+            row(1, status="error", error="APIError: overloaded"), row(8, status="budget_reached"),
+            row(120, status="budget_reached", error="question timed out after 120 s")]
+    assert is_timeout(rows[1]) and not is_timeout(rows[2]) and is_timeout(rows[4])
+    assert statuses(rows) == {"answered": 1, "budget_reached": 2, "error": 2,
+                              "question timeout (any status)": 2}
 
 
 def test_slowest_and_tools_called():

@@ -194,6 +194,51 @@ def test_no_llm_call_fits_the_token_limit():
     assert out["tokens_used"] <= settings.max_tokens_per_question
 
 
+class SlowLLM(ScriptedLLM):
+    """Follows the script, then hangs: the question times out on the next LLM call."""
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        if not self.script:
+            await asyncio.sleep(10)
+        return self._generate(messages, stop, run_manager, **kwargs)
+
+
+def run_slow(script, toolbox=None):
+    llm, toolbox = SlowLLM(script=script, requests=[]), toolbox or FakeToolbox()
+    ctx = AgentContext(Settings(question_timeout_s=0.3), toolbox, llm)
+    return asyncio.run(answer(QUESTION, ctx))
+
+
+def test_timeout_after_tool_results_gives_the_emergency_answer():
+    out = run_slow([use(FETCH)])
+    assert out["status"] == "budget_reached" and out["error_kind"] == "timeout"
+    assert out["error"] == "question timed out after 0.3 s"
+    assert out["answer"].startswith("O limite por pergunta foi atingido")
+    assert "- field_group_production(BÚZIOS, 2026-08..):" in out["answer"]
+    assert "2026-09: petróleo 1.197.657 bbl/d" in out["answer"]
+    assert "Ficaram de fora: a conclusão da resposta (limite de tempo)" in out["answer"]
+    assert out["answer"].endswith("Fontes: field_group_production(BÚZIOS, 2026-08..)")
+    assert "[não confirmado]" not in out["answer"]  # every value grounded
+    assert not out["no_llm"]  # an LLM call was made; the time ran out, not the tokens
+    rec = out["request_log"]
+    assert (rec["status"], rec["error_kind"], rec["budget_reached"]) == (
+        "budget_reached", "timeout", True)
+
+
+def test_timeout_without_tool_results_is_an_error():
+    out = run_slow([])
+    assert out["status"] == "error" and out["error_kind"] == "timeout"
+    assert "answer" not in out
+    failed = FakeToolbox({"field_group_production": None})
+
+    async def tool_error(name, args, call_id=""):
+        return ToolRecord(call_id=call_id, name=name, args=args, structured=None,
+                          result_text="Error executing tool", status="tool_error", seconds=0.0)
+    failed.call = tool_error
+    out = run_slow([use(FETCH)], toolbox=failed)  # a result, but no value in it
+    assert out["status"] == "error" and out["error_kind"] == "timeout"
+
+
 def test_server_unavailable():
     out, llm, _ = run([use(FETCH)], toolbox=FakeToolbox(broken=True))
     assert out["status"] == "tool_unavailable" and len(llm.requests) == 1

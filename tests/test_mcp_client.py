@@ -63,10 +63,13 @@ def test_transport_failure_restarts_once_and_retries(tmp_path):
 
 def test_transport_failure_twice_gives_up(tmp_path):
     async def body(tb):
-        return await tb.call("die", {"times": 5}), await tb.call("echo", {"text": "x"})
-    died, later = run(tmp_path, body)
+        before = tb.available
+        return before, await tb.call("die", {"times": 5}), await tb.call("echo", {"text": "x"}), \
+            tb.available
+    before, died, later, after = run(tmp_path, body)
     assert died["status"] == "transport_error"
     assert later["status"] == "transport_error"  # fails fast, no new LLM-visible numbers
+    assert before and not after  # a long-lived caller sees it and starts a new toolbox
 
 
 def test_calls_from_other_tasks(tmp_path):
