@@ -87,7 +87,9 @@ def test_times_are_non_negative_and_add_up():
     lat = out["request_log"]["latency_s"]
     assert all(v >= 0 for v in lat.values())
     parts = lat["llm"] + lat["tools"] + lat["guardrail"] + lat["other"]
-    assert lat["total"] >= lat["llm"] + lat["tools"] + lat["guardrail"]
+    # to the millisecond; floats need a tolerance (0.003 + 0.01 > 0.013 in binary). The
+    # fake toolbox reports 0.01 s per call whatever it took, so the parts can reach the total
+    assert lat["total"] + 1e-9 >= lat["llm"] + lat["tools"] + lat["guardrail"]
     assert parts == pytest.approx(lat["total"], abs=1e-9)
     assert all("seconds" in e for e in out["llm_log"])
     assert out["guardrail_seconds"] > 0 and out["redact_seconds"] > 0
