@@ -2,7 +2,8 @@
 
 Prints the answer, with its notices and footer, on stdout. `-v` adds a summary of the run on
 stderr (status, calls, tokens, USD); `--json` prints the whole result record instead, for
-scripts and evals. Settings come from ANP_AGENT_* variables; the API key from
+scripts and evals. `--log-request` also writes the request-log/v1 line (one JSON object per
+question; docs/observability.md) on stderr. Settings come from ANP_AGENT_* variables; the API key from
 ANTHROPIC_API_KEY, read from `.env` in the current directory if it is not set.
 
 Exit codes: 0 answered (also redacted or limited by the budget), 1 the question failed
@@ -12,6 +13,7 @@ Exit codes: 0 answered (also redacted or limited by the budget), 1 the question 
 import argparse
 import asyncio
 import json
+import logging
 import os
 import sys
 from typing import Any
@@ -22,6 +24,7 @@ from anp_agent.config import ConfigError, Settings
 from anp_agent.graph import AgentContext, answer
 from anp_agent.llm import load_prices, make_llm
 from anp_agent.mcp_client import AnpToolbox, ToolboxError
+from anp_agent.request_log import LOGGER
 
 FAILED = ("error", "tool_unavailable")
 
@@ -35,6 +38,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     out.add_argument("-v", "--verbose", action="store_true",
                      help="also print a summary of the run on stderr")
     out.add_argument("--json", action="store_true", help="print the result record as JSON")
+    parser.add_argument("--log-request", action="store_true",
+                        help="also write the request log line (JSON) on stderr")
     return parser.parse_args(argv)
 
 
@@ -72,6 +77,11 @@ def main(argv: list[str] | None = None) -> int:
     if settings.provider == "anthropic" and not os.environ.get("ANTHROPIC_API_KEY"):
         print("anp-agent: ANTHROPIC_API_KEY is not set (add it to .env)", file=sys.stderr)
         return 2
+    logger, handler = logging.getLogger(LOGGER), logging.StreamHandler(sys.stderr)
+    if args.log_request:  # the line alone, without level or time
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
     try:
         result = asyncio.run(run(args.question, settings))
     except ToolboxError as e:
@@ -79,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except KeyboardInterrupt:
         return 130
+    finally:
+        logger.removeHandler(handler)
     if args.json:
         print(json.dumps(record(result, settings), ensure_ascii=False, indent=2))
     else:

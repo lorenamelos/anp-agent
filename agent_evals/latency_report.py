@@ -11,7 +11,9 @@ resampling answers (narrower, for comparison).
 
 Prints markdown to stdout and writes an ECDF of `seconds` (Plotly, HTML) next to the results.
 Latency is not accuracy: files of different instruments from the same agent commit may be
-pooled here, and each file is also shown alone.
+pooled here, and each file is also shown alone. Records with a `request_log` (request-log/v1,
+from the agent after the request log was added) also get the time per stage: LLM, tools,
+guardrail and the rest; older files simply lack that table.
 """
 
 import argparse
@@ -28,6 +30,7 @@ QUANTILES = (50, 90, 95)
 THRESHOLDS_S = (20, 25, 29)  # 29 s: API Gateway REST's default integration timeout
 BOOT_N, BOOT_SEED, BOOT_LEVEL = 10_000, 0, 0.95
 COUNTED = ("llm_calls", "tool_calls_used", "calculator_calls_used")
+STAGES = ("total", "llm", "tools", "guardrail", "other")  # request-log/v1 latency_s
 
 
 def load(path: Path) -> list[dict]:
@@ -104,6 +107,23 @@ def tools_called(row: dict) -> str:
     return ", ".join(f"{n}×{k}" if k > 1 else n for n, k in names.items()) or "none"
 
 
+def stages(rows: list[dict]) -> tuple[int, dict[str, dict]] | None:
+    """p50, p95, sum and share of the summed total, per stage, over the answers that carry
+    a request_log; None if none does."""
+    logged = [r["request_log"]["latency_s"] for r in rows
+              if isinstance(r.get("request_log"), dict) and "latency_s" in r["request_log"]]
+    if not logged:
+        return None
+    total = sum(x["total"] for x in logged)
+    out = {}
+    for k in STAGES:
+        v = np.asarray([x[k] for x in logged], dtype=float)
+        out[k] = {"p50": float(np.percentile(v, 50, method=METHOD)),
+                  "p95": float(np.percentile(v, 95, method=METHOD)),
+                  "sum": float(v.sum()), "share": float(v.sum() / total) if total else 0.0}
+    return len(logged), out
+
+
 def slowest(rows: list[dict], k: int = 5) -> list[dict]:
     return sorted(rows, key=lambda r: r["seconds"], reverse=True)[:k]
 
@@ -144,6 +164,14 @@ def section(title: str, rows: list[dict]) -> str:
     lines += [f"| {r['case']} | {r['repeat']} | {r['seconds']:.1f} | {r['status']} | "
               f"{r['llm_calls']} | {tools_called(r)} | {r['regenerated']} | "
               f"{r['budget_reached']} |" for r in slowest(rows)]
+    staged = stages(rows)
+    if staged:
+        k, by_stage = staged
+        lines += ["", f"Seconds per stage (request_log, {_frac(k, n)} answers):", "",
+                  "| stage | p50 (s) | p95 (s) | sum (s) | share of total |",
+                  "|---|---|---|---|---|"]
+        lines += [f"| {s} | {g['p50']:.3f} | {g['p95']:.3f} | {g['sum']:.1f} | {g['share']:.1%} |"
+                  for s, g in by_stage.items()]
     return "\n".join(lines) + "\n"
 
 

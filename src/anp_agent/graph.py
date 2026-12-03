@@ -15,7 +15,10 @@ blocks, which a request without tools cannot carry, and the cached prefix stays 
 
 import asyncio
 import json
+import time
+import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from langchain_core.language_models import BaseChatModel
@@ -25,10 +28,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.runtime import Runtime
 
-from anp_agent import calculator, emergency, footer, prompts
+from anp_agent import calculator, emergency, footer, prompts, request_log
 from anp_agent.budget import (
     CALCULATOR,
     MESSAGE_OVERHEAD,
+    NOT_EXECUTED,
     Mode,
     Usage,
     admit,
@@ -44,7 +48,6 @@ from anp_agent.llm import system_message, usage_of, usd
 from anp_agent.state import ToolRecord
 
 Status = Literal["answered", "redacted", "budget_reached", "tool_unavailable", "error"]
-NOT_EXECUTED = "not executed: {kind} budget reached"
 
 
 class Toolbox(Protocol):
@@ -96,6 +99,9 @@ class AgentState(TypedDict, total=False):
     can_regenerate: bool  # set by the guardrail: one more LLM call fits
     reports: list[dict]  # one per draft checked: ok + ungrounded spans
     removed: list[str]
+    # Timing, seconds (request log only)
+    guardrail_seconds: float
+    redact_seconds: float
     # Output
     answer: str
     status: Status
@@ -163,7 +169,7 @@ def start(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
         "tokens_used": 0, "usd_used": 0.0, "llm_calls": 0, "last_usage": None, "llm_log": [],
         "final_mode": False, "token_limited": False, "not_executed": [], "unavailable": False,
         "no_llm": False, "first_draft": "", "regen_count": 0, "can_regenerate": False, "reports": [], "removed": [],
-        "notices": [],
+        "guardrail_seconds": 0.0, "redact_seconds": 0.0, "notices": [],
     }
 
 
@@ -185,11 +191,13 @@ async def agent(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
         prompt = projected_prompt(ctx, state, extra)
     choice = {"type": "none"} if mode is Mode.FINAL else None
     model = ctx.llm.bind_tools(ctx.tools, tool_choice=choice)
+    t0 = time.perf_counter()
     response = await model.ainvoke([*state["messages"], *extra])
+    seconds = time.perf_counter() - t0
     usage = usage_of(response)
     cost = usd(usage, ctx.settings.model, ctx.prices) or 0.0
     log = {"call": state["llm_calls"] + 1, "mode": mode.value, "projected_prompt": prompt,
-           "actual_prompt": usage.prompt, **vars(usage)}
+           "actual_prompt": usage.prompt, **vars(usage), "seconds": round(seconds, 3)}
     return {
         "messages": [*extra, response],
         "tokens_used": state["tokens_used"] + usage.total,
@@ -244,16 +252,19 @@ async def tools(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
 def run_calculator(ctx: AgentContext, question: str, records: list[ToolRecord],
                    call: dict) -> ToolRecord:
     """The local calculate tool, against the sources of the calls made so far."""
-    record = {"call_id": call["id"], "name": CALCULATOR, "args": call["args"], "seconds": 0.0}
+    record = {"call_id": call["id"], "name": CALCULATOR, "args": call["args"]}
+    t0 = time.perf_counter()
     try:
         result = calculator.calculate(call["args"], provenance(ctx, question, records))
     except calculator.CalcError as e:
         return ToolRecord(**record, result_text=f"error: {e}", structured=None,
-                          status="tool_error")
-    return ToolRecord(**record, result_text=json.dumps(result), structured=result, status="ok")
+                          status="tool_error", seconds=round(time.perf_counter() - t0, 3))
+    return ToolRecord(**record, result_text=json.dumps(result), structured=result, status="ok",
+                      seconds=round(time.perf_counter() - t0, 3))
 
 
 def guardrail(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
+    t0 = time.perf_counter()
     draft = text_of(last_ai(state))
     report = check(draft, provenance(runtime.context, state["question"], state["tool_records"]))
     summary = {"ok": report.ok, "ungrounded": [v.claim.text for v in report.ungrounded]}
@@ -261,7 +272,8 @@ def guardrail(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
              and can_regenerate(runtime.context, state, summary["ungrounded"]))
     first = {} if state["reports"] else {"first_draft": draft}
     return {"draft": draft, **first, "reports": [*state["reports"], summary],
-            "can_regenerate": regen}
+            "can_regenerate": regen,
+            "guardrail_seconds": state["guardrail_seconds"] + time.perf_counter() - t0}
 
 
 def feedback_message(language: str, ungrounded: list[str]) -> HumanMessage:
@@ -275,9 +287,11 @@ def feedback(state: AgentState) -> dict:
 
 
 def redact_node(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
+    t0 = time.perf_counter()
     sources = provenance(runtime.context, state["question"], state["tool_records"])
     text, removed = redact(state["draft"], check(state["draft"], sources), state["language"])
-    return {"draft": text, "removed": removed}
+    return {"draft": text, "removed": removed,
+            "redact_seconds": state["redact_seconds"] + time.perf_counter() - t0}
 
 
 def finalize(state: AgentState, runtime: Runtime[AgentContext]) -> dict:
@@ -358,10 +372,29 @@ def build_graph():
 GRAPH = build_graph()
 
 
-async def answer(question: str, ctx: AgentContext) -> dict[str, Any]:
+async def answer(question: str, ctx: AgentContext,
+                 request_id: str | None = None) -> dict[str, Any]:
     """Run one question. Never raises for the per-question failures of design section 2:
     a wall-clock timeout, the recursion backstop or an API error give status "error" with the
-    partial state."""
+    partial state.
+
+    Every call also produces one request-log/v1 record (anp_agent.request_log): returned
+    under "request_log" with "request_id" (given, e.g. the Lambda's, or a new uuid4),
+    "started_at" and "elapsed_s", and emitted on the `anp_agent.request` logger."""
+    started_at = datetime.now(UTC)
+    t0 = time.perf_counter()
+    state = await _run(question, ctx)
+    state = {**state, "request_id": request_id or str(uuid.uuid4()),
+             "started_at": started_at.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+             "elapsed_s": time.perf_counter() - t0}
+    state["request_log"] = request_log.record(
+        state, model=ctx.settings.model, provider=ctx.settings.provider,
+        data_latest_month=ctx.toolbox.latest_month)
+    request_log.emit(state["request_log"])
+    return state
+
+
+async def _run(question: str, ctx: AgentContext) -> dict[str, Any]:
     state: dict[str, Any] = {"question": question}
     try:
         async with asyncio.timeout(ctx.settings.question_timeout_s):
@@ -370,10 +403,12 @@ async def answer(question: str, ctx: AgentContext) -> dict[str, Any]:
                     config={"recursion_limit": ctx.settings.recursion_limit}):
                 state = values
     except TimeoutError:
-        return {**state, "status": "error",
+        return {**state, "status": "error", "error_kind": "timeout",
                 "error": f"question timed out after {ctx.settings.question_timeout_s:g} s"}
     except GraphRecursionError:
-        return {**state, "status": "error", "error": "recursion limit reached"}
+        return {**state, "status": "error", "error_kind": "recursion_limit",
+                "error": "recursion limit reached"}
     except Exception as e:  # noqa: BLE001 - e.g. the API failed after the SDK's retries
-        return {**state, "status": "error", "error": f"{type(e).__name__}: {e}"}
+        return {**state, "status": "error", "error_kind": "exception",
+                "error": f"{type(e).__name__}: {e}"}
     return state

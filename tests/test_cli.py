@@ -67,3 +67,15 @@ def test_start_failures_exit_2(fake_run, capsys, monkeypatch):
     monkeypatch.setenv("ANP_AGENT_MAX_TOOL_CALLS", "0")
     assert cli.main(["q"]) == 2
     assert "max_tool_calls must be positive" in capsys.readouterr().err
+
+
+def test_log_request_writes_one_json_line_on_stderr(fake_run, capsys):
+    fake_run([use(FETCH), say("Búzios: 1.197.657 bbl/d.")])
+    assert cli.main(["--log-request", "Quanto Búzios produziu?"]) == 0
+    out, err = capsys.readouterr()
+    assert out.startswith("Búzios: 1.197.657 bbl/d.")
+    rec = json.loads(err)  # the line alone: no level, no time
+    assert rec["schema"] == "request-log/v1" and rec["status"] == "answered"
+    fake_run([use(FETCH), say("Búzios: 1.197.657 bbl/d.")])
+    assert cli.main(["Quanto Búzios produziu?"]) == 0
+    assert capsys.readouterr().err == ""  # without the option, nothing (handler removed)

@@ -19,6 +19,7 @@ from enum import Enum
 from anp_agent.config import Settings
 
 CALCULATOR = "calculate"
+NOT_EXECUTED = "not executed: {kind} budget reached"  # a refused call's tool result
 # Conservative: tool results are JSON full of digits and punctuation, which take more tokens
 # per character than prose; the v3 eval run measured about 1.93 characters per token on the
 # long numeric series. Overestimating only moves a call into final mode earlier.

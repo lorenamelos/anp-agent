@@ -104,6 +104,7 @@ def agent_fields(result: dict, agent_commit: str) -> dict:
         "calculator_calls_used": result.get("calculator_calls_used", 0),
         "llm_calls": result.get("llm_calls", 0), "tokens_used": result.get("tokens_used", 0),
         "llm_log": result.get("llm_log", []), "agent_commit": agent_commit,
+        "request_log": result.get("request_log"),  # request-log/v1 (docs/observability.md)
     }
 
 
@@ -145,7 +146,8 @@ async def main(args) -> None:
                         print(f"Stopped: budget of ${args.max_usd:.2f} reached.")
                         break
                     start = time.monotonic()
-                    result = await answer(case["question"], ctx)
+                    result = await answer(case["question"], ctx,
+                                          request_id=f"{run_id}/{case['id']}/r{rep}")
                     run = as_run(result, time.monotonic() - start)
                     _add_solver_cost(costs, settings.model, run)
                     verdict = await grade(client, args.judge_model, case, rubric, run, costs,

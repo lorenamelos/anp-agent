@@ -13,6 +13,7 @@ from agent_evals.latency_report import (
     over,
     percentiles,
     slowest,
+    stages,
     statuses,
     tools_called,
 )
@@ -99,3 +100,23 @@ def test_main_prints_each_file_and_the_pool(tmp_path, capsys):
     assert "## a.jsonl" in out and "## b.jsonl" in out and "Pooled: 2 files, 6 answers" in out
     assert "| > 29 s | 1/6 (16.7%) |" in out
     assert (tmp_path / "ecdf.html").exists()
+
+
+def test_stages_only_from_records_with_a_request_log(tmp_path, capsys):
+    def lat(total, llm, tools, guardrail):
+        return {"request_log": {"latency_s": {
+            "total": total, "llm": llm, "tools": tools, "guardrail": guardrail,
+            "other": round(total - llm - tools - guardrail, 3)}}}
+
+    rows = [{**row(4), **lat(4.0, 3.0, 0.8, 0.1)}, {**row(6), **lat(6.0, 4.0, 1.6, 0.2)}, row(5)]
+    k, by_stage = stages(rows)
+    assert k == 2
+    assert by_stage["llm"]["sum"] == 7.0 and by_stage["llm"]["share"] == pytest.approx(0.7)
+    assert by_stage["tools"]["p50"] == pytest.approx(1.2)
+    assert stages([row(1)]) is None
+    p = tmp_path / "a.jsonl"
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    main([str(p), "--html", str(tmp_path / "e.html")])
+    out = capsys.readouterr().out
+    assert "Seconds per stage (request_log, 2/3 (66.7%) answers)" in out
+    assert "| llm | 3.500 | 3.950 | 7.0 | 70.0% |" in out
