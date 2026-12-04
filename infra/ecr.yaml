@@ -1,0 +1,42 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  anp-agent: the ECR repository for the Lambda image. A stack of its own, deployed before
+  infra/template.yaml, because the function needs an image in the repository when it is
+  created. Keeps the 3 newest images; deleting the stack deletes the images too.
+
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: anp-agent
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Untagged images: expire after 1 day",
+                "selection": {"tagStatus": "untagged", "countType": "sinceImagePushed",
+                              "countUnit": "days", "countNumber": 1},
+                "action": {"type": "expire"}
+              },
+              {
+                "rulePriority": 2,
+                "description": "Keep the 3 newest images",
+                "selection": {"tagStatus": "any", "countType": "imageCountMoreThan",
+                              "countNumber": 3},
+                "action": {"type": "expire"}
+              }
+            ]
+          }
+      Tags:
+        - Key: project
+          Value: anp-agent
+
+Outputs:
+  RepositoryUri:
+    Description: Pass to sam deploy as --image-repository.
+    Value: !GetAtt Repository.RepositoryUri

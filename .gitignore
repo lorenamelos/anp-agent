@@ -19,3 +19,6 @@ agent_evals/results/
 
 # macOS
 .DS_Store
+
+# AWS SAM
+.aws-sam/

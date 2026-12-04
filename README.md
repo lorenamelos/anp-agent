@@ -67,6 +67,7 @@ start ─> agent ⇄ tools              anp-mcp over stdio, and the local calcul
 | `budget.py`, `config.py` | Token accounting, the projection before each call, the call caps; settings |
 | `llm.py` | The provider switch; usage from the raw API `usage` block |
 | `footer.py`, `prompts.py`, `emergency.py` | Deterministic texts in pt/en; the system prompt; the answer when no LLM call fits or the time runs out |
+| `request_log.py`, `aws_lambda.py` | The request-log/v1 line; the AWS Lambda handler for `POST /ask` |
 
 ## Quick start
 
@@ -234,6 +235,82 @@ commit):
   say in the error that the value was found in another unit.
 - **A regeneration can be spent on a call the cap refuses** (a03). Proposed: when a cap is
   already reached, send the regeneration in final mode (no tools), so it ends in text.
+
+## Serving on AWS
+
+The repository includes what is needed to serve the agent as an HTTP API: API Gateway (REST
+API) in front of a Lambda function built from a container image, deployed with AWS SAM. It is
+not deployed yet. The decisions, the cost ceiling and the known limits are in
+[docs/adr/0003-serving-on-aws.md](docs/adr/0003-serving-on-aws.md).
+
+```text
+POST /ask   x-api-key: <key>   {"question": "Quanto Búzios produziu em setembro de 2026?"}
+200  {"answer": "...", "status": "answered", "request_id": "...", "notices": [...]}
+```
+
+| Answer | When |
+|---|---|
+| 200 | `answered`, `redacted` or `budget_reached` |
+| 400 | empty body, invalid JSON, `question` missing or empty |
+| 413 | body over 4 KB or question over 500 characters |
+| 403 / 429 | from API Gateway: no or wrong key; throttle (1/s, burst 2) or daily quota (100) |
+| 502 / 503 / 504 | the language model failed; the data server or the service is unavailable; timeout with no data yet |
+
+Errors have the shape `{"error": {"code": "...", "message": "..."}, "request_id": "..."}`.
+The `request_id` is the Lambda's, and it is also on the request log line.
+
+| File | What |
+|---|---|
+| `Dockerfile` | arm64 image on the AWS Lambda Python 3.13 base: locked dependencies, anp-mcp from the submodule, the dataset at a pinned commit, offline |
+| `infra/ecr.yaml` | Stack `anp-agent-ecr`: the image repository, keeps 3 images |
+| `infra/template.yaml` | Stack `anp-agent`: function, REST API, key, usage plan, log group (30 days) |
+| `samconfig.toml` | Stack name, region, tags. No account id. |
+| `infra/local-ask.sh` | Runs the image locally as Lambda would and sends one question |
+
+**Before the first deploy (by hand):**
+1. Create an Anthropic workspace with a monthly spend limit, and a key in it.
+2. Store the key in SSM, without it reaching the shell history:
+
+   ```bash
+   read -rs "ANP_KEY?Anthropic key: " && echo   # zsh; in bash: read -rsp "Anthropic key: " ANP_KEY
+   aws ssm put-parameter --region us-east-1 --name /anp-agent/anthropic-api-key \
+     --type SecureString --value "$ANP_KEY" --tags Key=project,Value=anp-agent; unset ANP_KEY
+   ```
+
+**Test locally** (Docker; a real question costs about US$ 0.001):
+
+```bash
+docker build --platform linux/arm64 -t anp-agent:local .
+infra/local-ask.sh "Quanto Búzios produziu em setembro de 2026?"   # needs ANTHROPIC_API_KEY
+```
+
+**Deploy** (AWS credentials in the shell, e.g. `aws login`):
+
+```bash
+aws cloudformation deploy --region us-east-1 --template-file infra/ecr.yaml \
+  --stack-name anp-agent-ecr --tags project=anp-agent
+REPO=$(aws cloudformation describe-stacks --region us-east-1 --stack-name anp-agent-ecr \
+  --query "Stacks[0].Outputs[?OutputKey=='RepositoryUri'].OutputValue" --output text)
+sam validate && sam build
+sam deploy --image-repository "$REPO" \
+  --parameter-overrides AgentCommit="$(git rev-parse --short HEAD)"
+```
+
+`sam deploy` shows the change set and asks before applying it. To call the API:
+
+```bash
+URL=$(aws cloudformation describe-stacks --region us-east-1 --stack-name anp-agent \
+  --query "Stacks[0].Outputs[?OutputKey=='AskUrl'].OutputValue" --output text)
+KEY_ID=$(aws cloudformation describe-stacks --region us-east-1 --stack-name anp-agent \
+  --query "Stacks[0].Outputs[?OutputKey=='ApiKeyId'].OutputValue" --output text)
+KEY=$(aws apigateway get-api-key --api-key "$KEY_ID" --include-value --query value --output text)
+curl -sS -X POST "$URL" -H "x-api-key: $KEY" -H 'content-type: application/json' \
+  -d '{"question": "Quanto Búzios produziu em setembro de 2026?"}'
+```
+
+**Teardown:** `sam delete --stack-name anp-agent`, then
+`aws cloudformation delete-stack --stack-name anp-agent-ecr`. The SSM parameter and the
+Anthropic key are removed by hand.
 
 ## Development
 

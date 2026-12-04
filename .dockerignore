@@ -1,0 +1,12 @@
+# Allowlist: only what the image needs.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!vendor/anp-mcp/
+**/__pycache__
+**/*.py[oc]
+vendor/anp-mcp/.git
+vendor/anp-mcp/tests

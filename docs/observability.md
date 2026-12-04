@@ -12,7 +12,7 @@ outcome. The decision and its alternatives are in
 |---|---|
 | Library | `answer()` returns the record under `request_log` and emits it as one JSON line on the `anp_agent.request` logger, at INFO. The package adds only a `NullHandler`, so nothing is printed unless the caller configures a handler. |
 | CLI | `anp-agent --log-request "…"` writes the line on stderr, alone, with no level or time. |
-| Lambda (stage 3) | The handler writes the line to stdout. It uses its own handler with the `%(message)s` format and `propagate = False`, because the runtime's root format prefixes level, time and request id, which would stop Logs Insights from discovering the JSON fields. CloudWatch Logs keeps the line. |
+| Lambda (`aws_lambda.py`) | The handler writes the line to stdout. It uses its own handler with the `%(message)s` format and `propagate = False`, because the runtime's root format prefixes level, time and request id, which would stop Logs Insights from discovering the JSON fields. CloudWatch Logs keeps the line. |
 | Evals | `run_agent_evals.py` stores the record as `request_log` in each JSONL line, with `request_id = <run_id>/<case>/r<repeat>`. `latency_report.py` then shows seconds per stage. |
 
 ## Schema
@@ -135,4 +135,4 @@ filter schema = "request-log/v1" and guardrail.checks > 0
 | stats avg(guardrail.first_draft_flagged) as flagged_rate, count(*) as drafts by bin(1d)
 ```
 
-The log group's retention (30 days suggested) is set in the SAM template in stage 3.
+The log group (`/aws/lambda/anp-agent-ask`) and its 30-day retention are set in `infra/template.yaml`.

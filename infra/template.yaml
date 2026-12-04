@@ -1,0 +1,121 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  anp-agent behind API Gateway (REST API, API key, usage plan) and Lambda (container image,
+  arm64). POST /ask. Decisions: docs/adr/0003-serving-on-aws.md.
+
+Parameters:
+  AgentCommit:
+    Type: String
+    Default: unknown
+    Description: git rev-parse --short HEAD at deploy; written to every request log line.
+  ApiKeyParameterName:
+    Type: String
+    Default: /anp-agent/anthropic-api-key
+    AllowedPattern: "^/.+"
+    Description: >-
+      SSM SecureString (standard tier, alias/aws/ssm) holding the Anthropic key. Created by
+      hand; the template only names it.
+  DailyQuota:
+    Type: Number
+    Default: 100
+    MinValue: 1
+    Description: Requests per day for the API key (usage plan).
+  ReservedConcurrency:
+    Type: Number
+    Default: 3
+    MinValue: 1
+    Description: Hard cap on questions running at once.
+
+Resources:
+  AskLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/anp-agent-ask
+      RetentionInDays: 30
+      Tags:
+        - Key: project
+          Value: anp-agent
+
+  AskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: anp-agent-ask
+      Description: anp-agent, POST /ask
+      PackageType: Image
+      Architectures:
+        - arm64
+      MemorySize: 1024
+      # The question's own limit is 25 s (ANP_AGENT_QUESTION_TIMEOUT_S); API Gateway cuts at 29 s.
+      Timeout: 28
+      ReservedConcurrentExecutions: !Ref ReservedConcurrency
+      LoggingConfig:
+        LogGroup: !Ref AskLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          ANP_AGENT_QUESTION_TIMEOUT_S: "25"
+          ANP_AGENT_API_KEY_PARAMETER: !Ref ApiKeyParameterName
+          ANP_AGENT_COMMIT: !Ref AgentCommit
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ApiKeyParameterName}"
+      Events:
+        Ask:
+          Type: Api
+          Properties:
+            RestApiId: !Ref AskApi
+            Path: /ask
+            Method: post
+            Auth:
+              ApiKeyRequired: true
+      Tags:
+        project: anp-agent
+    Metadata:
+      DockerContext: ..
+      Dockerfile: Dockerfile
+      DockerTag: latest
+
+  AskApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: anp-agent
+      StageName: v1
+      EndpointConfiguration:
+        Type: REGIONAL
+      Auth:
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+          UsagePlanName: anp-agent
+          Description: One key; 1 request/s, burst 2, a daily quota.
+          Throttle:
+            RateLimit: 1
+            BurstLimit: 2
+          Quota:
+            Limit: !Ref DailyQuota
+            Period: DAY
+      # The same limit on the stage: the ceiling for every key, should there be more.
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: 1
+          ThrottlingBurstLimit: 2
+      Tags:
+        project: anp-agent
+
+Outputs:
+  AskUrl:
+    Description: 'POST {"question": "..."} with the x-api-key header.'
+    Value: !Sub "https://${AskApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/v1/ask"
+  ApiKeyId:
+    Description: >-
+      The id, not the value. Value: aws apigateway get-api-key --api-key <id>
+      --include-value --query value --output text
+    Value: !Ref AskApiApiKey
+  FunctionName:
+    Value: !Ref AskFunction
+  LogGroupName:
+    Value: !Ref AskLogGroup
