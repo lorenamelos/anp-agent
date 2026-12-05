@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -12,27 +13,46 @@ from anp_agent import aws_lambda, request_log
 from anp_agent.config import Settings
 from anp_agent.graph import AgentContext
 from anp_agent.llm import load_prices
-from tests.test_graph import FETCH, QUESTION, FakeToolbox, ScriptedLLM, say, use
+from tests.test_graph import FETCH, QUESTION, FakeToolbox, ScriptedLLM, SlowLLM, say, use
 
 SECRET = "sk-ant-api03-test-secret-value"
 GROUNDED = "Em setembro de 2026, Búzios produziu 1.197.657 bbl/d."
-CONTEXT = SimpleNamespace(aws_request_id="8f1c2d3e-0000-4000-8000-000000000001")
+
+
+class Context:
+    """The Lambda context: the request id and the time left (28 s, the function's timeout)."""
+
+    aws_request_id = "8f1c2d3e-0000-4000-8000-000000000001"
+
+    def __init__(self, remaining_ms=28_000):
+        self.remaining_ms = remaining_ms
+
+    def get_remaining_time_in_millis(self):
+        return self.remaining_ms
+
+
+CONTEXT = Context()
 
 
 class Toolbox(FakeToolbox):
     available = True
 
 
-def event(body, b64=False):
+def event(body, b64=False, waited_s=None):
+    """An API Gateway proxy event; `waited_s`: how long ago the request reached API Gateway
+    (requestContext.requestTimeEpoch), e.g. a cold start's init. None: a direct invocation."""
     if isinstance(body, dict):
         body = json.dumps(body)
     if b64 and body is not None:
         body = base64.b64encode(body.encode()).decode()
-    return {"httpMethod": "POST", "path": "/ask", "body": body, "isBase64Encoded": b64}
+    out = {"httpMethod": "POST", "path": "/ask", "body": body, "isBase64Encoded": b64}
+    if waited_s is not None:
+        out["requestContext"] = {"requestTimeEpoch": int((time.time() - waited_s) * 1000)}
+    return out
 
 
-def call(body, **kw):
-    out = aws_lambda.handler(event(body, **kw), CONTEXT)
+def call(body, context=CONTEXT, **kw):
+    out = aws_lambda.handler(event(body, **kw), context)
     return out["statusCode"], json.loads(out["body"]), out
 
 
@@ -41,9 +61,10 @@ def service(monkeypatch):
     """A warm service over the fake toolbox and a scripted LLM."""
     loop = asyncio.new_event_loop()
 
-    def use_script(script, toolbox=None):
-        llm = ScriptedLLM(script=script, requests=[])
-        ctx = AgentContext(Settings(), toolbox or Toolbox(), llm, load_prices())
+    def use_script(script, toolbox=None, llm_class=ScriptedLLM):
+        llm = llm_class(script=script, requests=[])
+        settings = Settings(question_timeout_s=25)  # as in infra/template.yaml
+        ctx = AgentContext(settings, toolbox or Toolbox(), llm, load_prices())
         monkeypatch.setattr(aws_lambda, "_service", aws_lambda.Service(loop, ctx))
         return aws_lambda._service
     yield use_script
@@ -140,7 +161,7 @@ def test_budget_reached_is_an_answer(service):
 def test_outcomes_that_are_not_answers(service, monkeypatch, result, status, code):
     service([])
 
-    async def fake_answer(question, ctx, request_id=None):
+    async def fake_answer(question, ctx, request_id=None, timeout_s=None):
         return {**result, "error": f"internal detail {SECRET}", "answer": "partial"}
     monkeypatch.setattr(aws_lambda, "answer", fake_answer)
     got_status, body, raw = call({"question": QUESTION})
@@ -160,7 +181,7 @@ def test_real_outcomes(service):
 
 def test_unexpected_exception_is_500(service, monkeypatch):
     svc = service([])
-    monkeypatch.setattr(svc, "ask", lambda q, r: 1 / 0)
+    monkeypatch.setattr(svc, "ask", lambda *args: 1 / 0)
     status, body, _ = call({"question": QUESTION})
     assert (status, body["error"]["code"]) == (500, "internal_error")
 
@@ -262,3 +283,56 @@ def test_the_server_gets_no_aws_credentials(monkeypatch):
     env = aws_lambda.server().env
     assert not any(k.startswith("AWS_") for k in env)
     assert env["ANP_MCP_DATA_DIR"] == "/opt/anp-data"
+
+
+@pytest.fixture
+def timeouts(monkeypatch):
+    """The timeout_s each question ran with, from its request log."""
+    seen = []
+    real = aws_lambda.answer
+
+    async def spy(question, ctx, request_id=None, timeout_s=None):
+        out = await real(question, ctx, request_id=request_id, timeout_s=timeout_s)
+        seen.append(out["request_log"]["timeout_s"])
+        return out
+    monkeypatch.setattr(aws_lambda, "answer", spy)
+    return seen
+
+
+def test_a_warm_question_gets_the_full_question_timeout(service, timeouts):
+    service([say("Sem números.")])
+    assert call({"question": QUESTION}, waited_s=0.05)[0] == 200
+    assert timeouts == [25]  # 29 - 0.05 - 1.5 = 27.45 is more than the 25 s cap
+
+
+def test_after_a_cold_start_the_question_gets_what_is_left(service, timeouts):
+    service([say("Sem números.")])
+    assert call({"question": QUESTION}, waited_s=5.6)[0] == 200  # the init took 5.6 s
+    assert timeouts == [pytest.approx(29 - 5.6 - 1.5, abs=0.1)]
+
+
+def test_the_lambda_clock_counts_when_it_ends_first(service, timeouts):
+    service([say("Sem números.")])
+    assert call({"question": QUESTION}, context=Context(10_000), waited_s=0.05)[0] == 200
+    service([say("Sem números.")])
+    assert call({"question": QUESTION}, context=Context(20_000))[0] == 200  # direct: no epoch
+    assert timeouts == [pytest.approx(10 - 1.5, abs=0.1), pytest.approx(20 - 1.5, abs=0.1)]
+
+
+def test_no_time_left_on_arrival_is_our_504_without_an_llm_call(service, timeouts):
+    svc = service([say("Sem números.")])
+    status, body, raw = call({"question": QUESTION}, waited_s=28)  # 29 - 28 - 1.5 < 0
+    assert status == 504 and body["error"]["code"] == "timeout"
+    assert body["error"]["message"] and body["request_id"] == CONTEXT.aws_request_id
+    assert raw["headers"]["content-type"].startswith("application/json")
+    assert svc.ctx.llm.requests == [] and timeouts[0] < 0
+
+
+def test_a_reduced_deadline_that_runs_out_gives_the_emergency_answer_or_our_504(service):
+    service([use(FETCH)], llm_class=SlowLLM)  # a tool result, then the LLM hangs
+    status, body, _ = call({"question": QUESTION}, waited_s=29 - 1.5 - 0.3)
+    assert status == 200 and body["status"] == "budget_reached"
+    assert "limite de tempo" in body["answer"]
+    service([], llm_class=SlowLLM)  # hangs before any tool result
+    status, body, _ = call({"question": QUESTION}, waited_s=29 - 1.5 - 0.3)
+    assert (status, body["error"]["code"]) == (504, "timeout")

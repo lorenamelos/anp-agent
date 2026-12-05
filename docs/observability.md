@@ -63,6 +63,7 @@ outcome. The decision and its alternatives are in
 | `latency_s.tools` | float | Sum of `tool_calls[].seconds` |
 | `latency_s.guardrail` | float | Guardrail node and redaction node |
 | `latency_s.other` | float | The rest: the graph, `finalize` (footer and its own check), the emergency answer, and an LLM call that failed or was cut by the timeout. The parts are floored and the total ceiled to the millisecond, so `llm + tools + guardrail + other == total`. |
+| `timeout_s` | float \| absent | The time this question was given. `question_timeout_s` from the CLI and the evals; on Lambda, what was left before API Gateway's 29 s (or the function's timeout), less a 1.5 s margin, at most 25 s. Below 25 on Lambda: a question after a cold start. 0 or less: no time was left on arrival, and no LLM was called. Absent from lines written before it was added. |
 | `guardrail.checks` | int | Drafts checked |
 | `guardrail.first_draft_flagged` | 1 \| 0 \| null | 1 if the first draft had a number without a source. null if no draft was checked (no LLM answer, server unavailable, error). `avg()` gives the rate. |
 | `guardrail.ungrounded_first` | int | Numbers without a source in the first draft |
@@ -133,6 +134,11 @@ filter schema = "request-log/v1"
 # 3. Guardrail rate on the first draft, per day (drafts checked only)
 filter schema = "request-log/v1" and guardrail.checks > 0
 | stats avg(guardrail.first_draft_flagged) as flagged_rate, count(*) as drafts by bin(1d)
+
+# 4. Questions with a reduced deadline (after a cold start), per day
+filter schema = "request-log/v1" and ispresent(timeout_s)
+| stats sum(timeout_s < 25) as reduced, sum(timeout_s <= 0) as none_left,
+        min(timeout_s) as min_s, count(*) as requests by bin(1d)
 ```
 
 The log group (`/aws/lambda/anp-agent-ask`) and its 30-day retention are set in `infra/template.yaml`.
