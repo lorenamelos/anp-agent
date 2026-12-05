@@ -8,6 +8,12 @@ session (warmed up), one LLM client and the prices are opened in the init phase 
 If the toolbox gave up on the server, the next invocation starts a new one. Each invocation
 runs `answer()` on that loop with `request_id = context.aws_request_id`.
 
+The question's time is what is left of the request, not a fixed number: API Gateway answers
+504 at 29 s from the request's arrival, and after a cold start the init has already taken
+part of that. `deadline()` takes the earlier of that limit and the Lambda's own, less a
+margin; the question gets the time up to it, at most settings.question_timeout_s. Past it,
+`answer()` gives the emergency answer, or our 504 with no LLM call when none was left.
+
 The Anthropic key is read once from SSM Parameter Store (SecureString; the parameter's name
 is in ANP_AGENT_API_KEY_PARAMETER) and passed to the client: it never enters the
 environment. Without that variable (local runs only), the SDK reads ANTHROPIC_API_KEY.
@@ -25,6 +31,7 @@ import json
 import logging
 import os
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,6 +49,8 @@ KEY_PARAMETER = "ANP_AGENT_API_KEY_PARAMETER"
 PRICING = "ANP_AGENT_PRICING"
 STDERR = Path("/dev/stderr")  # anp-mcp's stderr: the only writable directory is /tmp
 STDERR_FALLBACK = Path("/tmp/anp-mcp.stderr.log")
+GATEWAY_TIMEOUT_S = 29.0  # API Gateway's integration timeout, from the request's arrival
+DEADLINE_MARGIN_S = 1.5  # the response's way back, and the clocks of two services
 REDACTED = "[redacted]"
 HEADERS = {"content-type": "application/json; charset=utf-8"}
 OK_STATUSES = ("answered", "redacted", "budget_reached")
@@ -156,11 +165,16 @@ class Service:
                 self.loop.run_until_complete(self.stack.aclose())
         self.open_toolbox()
 
-    def ask(self, question: str, request_id: str) -> dict[str, Any]:
+    def ask(self, question: str, request_id: str,
+            deadline_at: float | None = None) -> dict[str, Any]:
         if not self.ctx.toolbox.available:
             log.warning("anp-mcp unavailable: starting a new server")
             self.reopen_toolbox()
-        return self.loop.run_until_complete(answer(question, self.ctx, request_id=request_id))
+        timeout_s = self.ctx.settings.question_timeout_s
+        if deadline_at is not None:
+            timeout_s = min(timeout_s, deadline_at - time.time())
+        return self.loop.run_until_complete(
+            answer(question, self.ctx, request_id=request_id, timeout_s=timeout_s))
 
 
 _service: Service | None = None
@@ -208,6 +222,17 @@ def parse(event: dict) -> str:
     return question
 
 
+def deadline(event: dict, context: Any) -> float:
+    """When the question must end (epoch seconds): API Gateway's limit from the request's
+    arrival (requestContext.requestTimeEpoch) or the Lambda's own, whichever comes first,
+    less the margin. Without requestTimeEpoch (a direct invocation), the Lambda's alone."""
+    end = time.time() + context.get_remaining_time_in_millis() / 1000
+    arrived = (event.get("requestContext") or {}).get("requestTimeEpoch")
+    if isinstance(arrived, int | float):
+        end = min(end, arrived / 1000 + GATEWAY_TIMEOUT_S)
+    return end - DEADLINE_MARGIN_S
+
+
 def error_code(result: dict[str, Any]) -> str:
     if result.get("status") == "tool_unavailable":
         return "data_unavailable"
@@ -228,6 +253,7 @@ def error(code: str, request_id: str) -> dict:
 
 def handler(event: dict, context: Any) -> dict:
     request_id = context.aws_request_id
+    deadline_at = deadline(event, context)  # before a retried init, which takes time too
     try:
         question = parse(event)
     except InvalidRequest as e:
@@ -237,7 +263,7 @@ def handler(event: dict, context: Any) -> dict:
         if _service is None:
             return error("service_unavailable", request_id)
     try:
-        result = _service.ask(question, request_id)
+        result = _service.ask(question, request_id, deadline_at)
     except Exception as e:  # noqa: BLE001 - answer() itself does not raise; anything else
         log.error("request %s failed: %s", request_id, _describe(e, None))
         return error("internal_error", request_id)

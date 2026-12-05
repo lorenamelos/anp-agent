@@ -1,6 +1,7 @@
 # ADR 0003: serving on AWS
 
-Status: accepted, 2026-12-03. Not yet deployed.
+Status: accepted, 2026-12-03. Deployed to us-east-1 on 2026-12-04; measured on Lambda
+below. The per-request deadline was added on 2026-12-05.
 
 ## Context
 
@@ -20,10 +21,11 @@ case 8.7–18.7 s), max 23.8 s, n = 105 answers. No answer was over 25 s.
 
 - **One route.** `POST /ask` with `{"question": "..."}`, Lambda proxy integration.
 - **Synchronous.** API Gateway's default integration timeout is 29 s, so:
-  - the question's own limit is 25 s (`ANP_AGENT_QUESTION_TIMEOUT_S`);
+  - the question's own limit is at most 25 s (`ANP_AGENT_QUESTION_TIMEOUT_S`), and less
+    after a cold start (see "The question's time after a cold start");
   - the Lambda timeout is 28 s.
 
-  When the 25 s run out after some tool results came back, the answer is the deterministic
+  When the time runs out after some tool results came back, the answer is the deterministic
   list of the values obtained (PR #4).
 - **Native handler** (`src/anp_agent/aws_lambda.py`), with no web framework. Across warm
   invocations it keeps:
@@ -63,7 +65,7 @@ case 8.7–18.7 s), max 23.8 s, n = 105 answers. No answer was over 25 s.
 | Throttle | 1 request/s, burst 2, on the usage plan and on the stage |
 | Concurrency | 3 reserved executions: a hard cap on questions at once. The excess is rejected before the Lambda runs. |
 | Quota | 100 requests per day on the key |
-| Per question (R4) | 40,000 tokens, 10 LLM calls, 6 anp-mcp calls, 25 s |
+| Per question (R4) | 40,000 tokens, 10 LLM calls, 6 anp-mcp calls, 25 s (less after a cold start) |
 | Anthropic workspace `anp-agent-api` | US$ 5 per month spend limit, separate from CI |
 | AWS budget `anp-mlops-monthly` | US$ 25 per month; it only alerts |
 
@@ -97,7 +99,113 @@ emulator (Apple Silicon, arm64):
   - nothing was written, not even to `/tmp`;
   - anp-mcp's stderr goes to the function's stderr.
 
-The cold start on Lambda itself is measured after the deploy (stage 3, part C).
+### Measured on Lambda (2026-12-04, us-east-1, arm64)
+
+**The first cold start of a new image passed API Gateway's limit.**
+- `INIT_REPORT Init Duration: 9999.73 ms  Status: timeout`: the init passed Lambda's 10 s
+  limit for the init phase.
+- Lambda then ran the init again inside the invocation: `Duration: 18905.73 ms`.
+- API Gateway answered 504 at about 30 s, although the function did finish (with the 400
+  the request asked for; no LLM call).
+
+The likely cause is the image itself: Lambda loads a new image's blocks from ECR on
+demand, and none were cached yet.
+
+**Cold starts after that, at 1024 MB.** Each was forced by changing the function's
+description and back, then sending a body that is not JSON (400, no LLM call).
+
+| # | Init Duration | Status | Max Memory Used |
+|---|---|---|---|
+| 1 | 5,571 ms | ok | 380 MB (37%) |
+| 2 | 5,602 ms | ok | 381 MB (37%) |
+| 3 | 5,611 ms | ok | 380 MB (37%) |
+
+**Where the init's time goes.** The Lambda's log does not show it, so it was measured on
+the same image run locally with `--cpus 0.58` (what 1024 MB gives on Lambda). The same
+calls as the init were made, with a placeholder key and no network.
+
+| Part | First run (cold file cache) | Warm file cache |
+|---|---|---|
+| import boto3 | 0.78 s | 0.09 s |
+| import `anp_agent.aws_lambda` (langgraph, mcp, …) | 1.88 s | 0.71 s |
+| settings, prices, LLM client | 1.32 s | 0.61 s |
+| anp-mcp start and warm-up | 1.48 s | 0.55 s |
+| **total** | **5.46 s** | 1.96 s |
+
+The first local run matches Lambda's 5.6 s, and a cold start on Lambda always reads its
+files for the first time. The time is spread across the parts, with no single bottleneck.
+The image already ships compiled `.pyc` files (5,948 of 5,948). The SSM call is not in this
+table.
+
+**1769 MB (1 vCPU), tried and reverted.** The rule was fixed before measuring: keep it if
+the init fell to 4 s or less; revert if it improved by less than 1 s.
+
+| # | Init Duration | Status | Max Memory Used |
+|---|---|---|---|
+| 1 | 6,883 ms | ok | 380 MB |
+| 2 | 6,440 ms | ok | 382 MB |
+| 3 | 2,783 ms | ok | 382 MB |
+
+- The median (6.44 s) was worse than at 1024 MB, and the mean (5.37 s) better by only
+  0.2 s.
+- The spread is wide. The change of memory likely placed the new environments where the
+  image was not cached yet, as on the first cold start. With 3 cold starts per setting, the
+  image cache and the CPU cannot be told apart, so the result is inconclusive.
+- Reverted to 1024 MB by the rule. A drift check afterwards found the function in sync with
+  the template.
+
+**A warm question.** One real question (200, `answered`):
+- `latency_s`: total 5.121 s, llm 3.809 s, tools 1.293 s. The first anp-mcp call of the
+  process took 1.08 s.
+- `Duration: 5124.77 ms`, `Max Memory Used: 401 MB` (39% of 1024 MB).
+- US$ 0.000708, 10,039 tokens, 3 LLM calls.
+
+**A new API key works about a minute after it is created.** Until then, API Gateway
+answers 403 with the right key.
+
+### The question's time after a cold start
+
+API Gateway's 29 s count from the request's arrival, but a fixed 25 s question timeout
+counts only from the end of the init. After a 5.6 s cold start, 5.6 + 25 = 30.6 s, past the
+gateway. A long question would then:
+- get API Gateway's generic 504, and lose the emergency answer;
+- keep the Lambda running, and calling Anthropic, for up to 25 s more.
+
+**Decision: a deadline per request** (`deadline()` in `src/anp_agent/aws_lambda.py`):
+
+```
+end      = min(requestTimeEpoch + 29 s, now + context.get_remaining_time_in_millis())
+timeout  = min(end − 1.5 s − now, 25 s)
+```
+
+- Without `requestTimeEpoch` (a direct invocation), the Lambda's clock alone counts.
+- The deadline is taken when the handler starts, before an init retried inside the
+  invocation.
+- A warm question keeps 25 s. After a 5.6 s cold start, it gets about 21.9 s.
+- When the deadline passes, `answer()` gives the emergency answer from the tool results
+  already obtained (200, `budget_reached`). Without tool results it gives our 504 JSON
+  (`timeout`), and Anthropic is no longer called.
+- With no time left on arrival, the graph does not run and no LLM is called.
+- The time each question was given is logged as `timeout_s`, an optional request-log/v1
+  field. Below 25 marks a question after a cold start.
+
+**Alternatives:**
+- **A fixed lower timeout,** 29 − Init − margin (about 20 s): it takes about 5 s from every
+  question, warm ones included, which are most of them. It also does not cover an init over
+  10 s.
+- **Provisioned concurrency:** it removes cold starts, but costs about US$ 9 per month per
+  environment kept warm. That is not worth it for 100 questions a day.
+
+**Warm-up after each deploy** (`infra/warm.sh`):
+- It fetches the API key without printing it and sends a body that is not JSON. The init
+  runs in full (SSM, imports, anp-mcp), and the function answers 400 `invalid_json` with no
+  LLM call.
+- It retries for up to 3 minutes on 403 (the key reaching the usage plan) and on 504 (the
+  first cold start of a new image).
+- It succeeds only on 400 `invalid_json`. So it also checks the whole path: key, usage plan,
+  API and Lambda.
+- **Limit:** it warms one of up to 3 environments, and only until Lambda recycles it. It
+  covers the first question after a deploy, not cold starts in general; the deadline does.
 
 ## Alternatives
 
@@ -127,6 +235,9 @@ The cold start on Lambda itself is measured after the deploy (stage 3, part C).
   Anthropic cost. Effective throughput is about 0.4 questions per second.
 - **The Anthropic spend limit gives 502.** When the workspace limit is reached, every
   question answers 502 `upstream_error` until the next month.
+- **A cold start costs about 5.6 s** of the question's 29 s, and the first one of a new
+  image can pass them (504 from API Gateway). The deadline per request and the warm-up
+  after a deploy limit the effect; they do not remove it.
 - **A cold start re-reads the key.** Each new execution environment reads it from SSM once.
   An SSM failure at init answers 503 `service_unavailable`, and init is retried on the next
   invocation.

@@ -377,20 +377,25 @@ def build_graph():
 GRAPH = build_graph()
 
 
-async def answer(question: str, ctx: AgentContext,
-                 request_id: str | None = None) -> dict[str, Any]:
+async def answer(question: str, ctx: AgentContext, request_id: str | None = None,
+                 timeout_s: float | None = None) -> dict[str, Any]:
     """Run one question. Never raises for the per-question failures of design section 2:
     the recursion backstop or an API error give status "error" with the partial state. A
     wall-clock timeout gives the emergency answer from the tool results already obtained
     (status "budget_reached", error_kind "timeout"), or status "error" if there are none.
+    `timeout_s` overrides settings.question_timeout_s for this question (the Lambda passes
+    what is left before API Gateway's limit); with none left, the graph does not run and no
+    LLM is called.
 
     Every call also produces one request-log/v1 record (anp_agent.request_log): returned
     under "request_log" with "request_id" (given, e.g. the Lambda's, or a new uuid4),
     "started_at" and "elapsed_s", and emitted on the `anp_agent.request` logger."""
     started_at = datetime.now(UTC)
     t0 = time.perf_counter()
-    state = await _run(question, ctx)
-    state = {**state, "request_id": request_id or str(uuid.uuid4()),
+    if timeout_s is None:
+        timeout_s = ctx.settings.question_timeout_s
+    state = await _run(question, ctx, timeout_s)
+    state = {**state, "timeout_s": timeout_s, "request_id": request_id or str(uuid.uuid4()),
              "started_at": started_at.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
              "elapsed_s": time.perf_counter() - t0}
     state["request_log"] = request_log.record(
@@ -400,16 +405,18 @@ async def answer(question: str, ctx: AgentContext,
     return state
 
 
-async def _run(question: str, ctx: AgentContext) -> dict[str, Any]:
+async def _run(question: str, ctx: AgentContext, timeout_s: float) -> dict[str, Any]:
     state: dict[str, Any] = {"question": question}
+    if timeout_s <= 0:  # no time left on arrival: not even one LLM call
+        return timed_out(ctx, state, timeout_s)
     try:
-        async with asyncio.timeout(ctx.settings.question_timeout_s):
+        async with asyncio.timeout(timeout_s):
             async for values in GRAPH.astream(
                     {"question": question}, context=ctx, stream_mode="values",
                     config={"recursion_limit": ctx.settings.recursion_limit}):
                 state = values
     except TimeoutError:
-        return timed_out(ctx, state)
+        return timed_out(ctx, state, timeout_s)
     except GraphRecursionError:
         return {**state, "status": "error", "error_kind": "recursion_limit",
                 "error": "recursion limit reached"}
@@ -419,11 +426,11 @@ async def _run(question: str, ctx: AgentContext) -> dict[str, Any]:
     return state
 
 
-def timed_out(ctx: AgentContext, state: dict[str, Any]) -> dict[str, Any]:
+def timed_out(ctx: AgentContext, state: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     """The question's time ran out. With tool results already obtained, the emergency answer
     lists them (design, section 3), with its sources footer; otherwise status "error"."""
     error = {"error_kind": "timeout",
-             "error": f"question timed out after {ctx.settings.question_timeout_s:g} s"}
+             "error": f"question timed out after {max(timeout_s, 0):.3g} s"}
     records = state.get("tool_records", [])
     if state.get("unavailable") or not any(r["status"] == "ok" for r in records):
         return {**state, "status": "error", **error}

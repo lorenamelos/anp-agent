@@ -16,7 +16,7 @@ from tests.test_graph import FETCH, QUESTION, FakeToolbox, ScriptedLLM, say, use
 FIELDS = {"schema", "request_id", "started_at", "agent_version", "agent_commit", "provider",
           "model", "data_latest_month", "question", "question_chars", "question_truncated",
           "question_sha256", "language", "tool_calls", "counts", "tokens", "usd", "latency_s",
-          "guardrail", "status", "budget_reached", "token_limited", "no_llm", "error_kind",
+          "timeout_s", "guardrail", "status", "budget_reached", "token_limited", "no_llm", "error_kind",
           "error", "answer_chars", "notices"}
 GROUNDED = "Em setembro de 2026, Búzios produziu 1.197.657 bbl/d."
 
@@ -42,6 +42,7 @@ def test_record_is_serialisable_and_complete(caplog):
                              "total": 2200}
     assert rec["data_latest_month"] == "2026-09" and rec["language"] == "pt"
     assert rec["answer_chars"] == len(out["answer"])
+    assert rec["timeout_s"] == DEFAULT.question_timeout_s
     # emitted once, as one JSON line equal to the returned record
     lines = [r.getMessage() for r in caplog.records if r.name == request_log.LOGGER]
     assert len(lines) == 1 and "\n" not in lines[0]

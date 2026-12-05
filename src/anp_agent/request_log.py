@@ -109,6 +109,7 @@ def build(state: dict, *, model: str, provider: str,
     records = state.get("tool_records", [])
     calls = tool_calls(state)
     error = state.get("error")
+    timeout_s = state.get("timeout_s")
     return {
         "schema": SCHEMA,
         "request_id": state.get("request_id"),
@@ -135,6 +136,7 @@ def build(state: dict, *, model: str, provider: str,
         "tokens": {**tokens, "total": state.get("tokens_used", 0)},
         "usd": state.get("usd_used", 0.0),
         "latency_s": latency(state),
+        "timeout_s": None if timeout_s is None else round(timeout_s, 3),
         "guardrail": guardrail(state),
         "status": state.get("status"),
         "budget_reached": state.get("status") == "budget_reached",
