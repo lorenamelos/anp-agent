@@ -239,6 +239,25 @@ def test_timeout_without_tool_results_is_an_error():
     assert out["status"] == "error" and out["error_kind"] == "timeout"
 
 
+def test_timeout_s_overrides_the_setting_for_one_question():
+    llm = SlowLLM(script=[use(FETCH)], requests=[])
+    ctx = AgentContext(Settings(question_timeout_s=60), FakeToolbox(), llm)
+    out = asyncio.run(answer(QUESTION, ctx, timeout_s=0.3))
+    assert out["status"] == "budget_reached" and out["error"] == "question timed out after 0.3 s"
+    assert out["timeout_s"] == 0.3 and out["request_log"]["timeout_s"] == 0.3
+
+
+@pytest.mark.parametrize("timeout_s", [0, -1.234])
+def test_no_time_left_on_arrival_calls_no_llm(timeout_s):
+    llm = ScriptedLLM(script=[say("Sem números.")], requests=[])
+    out = asyncio.run(answer(QUESTION, AgentContext(Settings(), FakeToolbox(), llm),
+                             timeout_s=timeout_s))
+    assert llm.requests == [] and out["status"] == "error" and out["error_kind"] == "timeout"
+    assert out["error"] == "question timed out after 0 s"
+    assert out["request_log"]["timeout_s"] == timeout_s
+    assert out["request_log"]["counts"]["llm_calls"] == 0
+
+
 def test_server_unavailable():
     out, llm, _ = run([use(FETCH)], toolbox=FakeToolbox(broken=True))
     assert out["status"] == "tool_unavailable" and len(llm.requests) == 1
