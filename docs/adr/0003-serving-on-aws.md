@@ -207,6 +207,45 @@ timeout  = min(end − 1.5 s − now, 25 s)
 - **Limit:** it warms one of up to 3 environments, and only until Lambda recycles it. It
   covers the first question after a deploy, not cold starts in general; the deadline does.
 
+### Vulnerabilities in the image
+
+**ECR scan on push** (basic scanning), of the first deployed image (`sha256:282a9564…`),
+on 2026-12-04 at 18:45 UTC: 11 findings, all in operating-system packages of the Lambda
+base image.
+
+| Package | Version in the image | CVEs | Severity | Fixed in |
+|---|---|---|---|---|
+| rpm, rpm-libs | 4.16.1.3-29.amzn2023.0.9 | CVE-2026-95520 (7.1), CVE-2026-95521 (7.8) | 4 HIGH (2 CVEs × 2 packages) | 4.16.1.3-29.amzn2023.0.10 |
+| sqlite-libs | 3.40.0-1.amzn2023.0.8 | CVE-2026-119371, -119372, -119373, -119375, -119376, -119378 (5.5–6.5); CVE-2026-119377 (3.3) | 6 MEDIUM, 1 LOW | 3.40.0-1.amzn2023.0.9 |
+
+- The fixes come from the packages' changelogs in the Amazon Linux 2023 repository.
+- The newest `public.ecr.aws/lambda/python:3.13`, published on 2026-12-05
+  (`sha256:d140637e…`), still had the old versions. So a new base digest would not fix
+  them.
+- The rule was fixed before looking: a HIGH with a fix is fixed before the redeploy; the
+  rest is recorded here.
+- The final stage of the `Dockerfile` upgrades the three packages to those exact versions.
+  The one line fixes the MEDIUM and LOW findings too, at no extra cost.
+- Remove that line when the base image carries the fixed versions.
+- All four HIGH findings are local (`AV:L`). `rpm` is the package manager and does not run
+  on Lambda, and nothing in the agent imports `sqlite3`.
+
+**Python dependencies** (`pip-audit` 2.10.1, 2026-12-05, against the PyPI advisory
+database): the packages the image installs from `uv.lock` (no dev group, with the `aws`
+group), hashes required.
+- 72 packages, **no known vulnerabilities**.
+- Three entries of the export are for Windows or emscripten only (colorama, pywin32,
+  httpx2-jsfetch) and are not in the image.
+- anp-mcp is vendored, not on PyPI, so it was not audited.
+
+**Limits:**
+- ECR basic scanning sees only operating-system packages, never the Python packages in
+  `site-packages`.
+- The Python side was audited once, by hand. Nothing re-checks it in CI or after a new
+  advisory.
+- ECR rescans only on push, so a vulnerability published later shows up at the next
+  deploy.
+
 ## Alternatives
 
 | Decision | Chosen | Alternative, and when it becomes worth it |

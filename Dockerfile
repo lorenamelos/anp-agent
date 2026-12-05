@@ -35,6 +35,14 @@ local_dir='/opt/anp-data') for f in sys.argv[3:]]" \
     && rm -rf /opt/anp-data/.cache && ls -l /opt/anp-data
 
 FROM ${BASE}
+# CVE-2026-95520/95521 (rpm, rpm-libs; HIGH) and CVE-2026-119371..119378 (sqlite-libs):
+# fixed in Amazon Linux 2023, not yet in the Lambda base image (checked 2026-12-05). Exact
+# versions, so the build stays reproducible; drop when the base image carries them.
+RUN microdnf --releasever=latest -y upgrade \
+        rpm-4.16.1.3-29.amzn2023.0.10 rpm-libs-4.16.1.3-29.amzn2023.0.10 \
+        sqlite-libs-3.40.0-1.amzn2023.0.9 \
+    && microdnf clean all \
+    && rpm -q rpm rpm-libs sqlite-libs
 ARG DATASET_COMMIT=e83bdcfbc2b4507cfca910c9ad045ff5a624dc2c
 LABEL org.opencontainers.image.source="https://github.com/lorenamelos/anp-agent" \
       anp.dataset.revision="${DATASET_COMMIT}"
