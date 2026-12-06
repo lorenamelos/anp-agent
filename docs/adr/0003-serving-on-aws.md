@@ -224,13 +224,51 @@ base image.
   them.
 - The rule was fixed before looking: a HIGH with a fix is fixed before the redeploy; the
   rest is recorded here.
-- The final stage of the `Dockerfile` upgrades the three packages to those exact versions.
-  The one line fixes the MEDIUM and LOW findings too, at no extra cost.
-- Remove that line when the base image carries the fixed versions.
+- PR #7 upgraded the three packages to those exact versions in the final stage of the
+  `Dockerfile`. The one line fixed the MEDIUM and LOW findings too, at no extra cost. PR #8
+  replaced it with the rule below.
 - All four HIGH findings are local (`AV:L`). `rpm` is the package manager and does not run
   on Lambda, and nothing in the agent imports `sqlite3`.
 
-**Python dependencies** (`pip-audit` 2.10.1, 2026-12-05, against the PyPI advisory
+**Second scan, of the redeployed image** (`sha256:25d906f8…`, PR #7), on 2026-12-06 at
+00:50 UTC: the 11 findings above were gone, and **38 new ones** were there, 15 of them HIGH.
+
+| Package | Version in the image | Severity | Fixed in |
+|---|---|---|---|
+| krb5-libs | 1.21.3-8.amzn2023.0.2 | 9 HIGH | 1.21.3-8.amzn2023.0.3 |
+| glibc, glibc-common, glibc-minimal-langpack, glibc-langpack-en | 2.34-231.amzn2023.0.6 | 4 HIGH (1 CVE × 4 packages) | 2.34-231.amzn2023.0.7 |
+| gpgme | 1.23.2-182.amzn2023.0.1 | 1 HIGH | 1.23.2-183.amzn2023 |
+| sqlite-libs | 3.40.0-1.amzn2023.0.9 | 1 HIGH | 3.40.0-1.amzn2023.0.10 |
+| openssl-snapsafe-libs, openssl-fips-provider-latest | 1:3.5.8-1.amzn2023.0.4 | 16 MEDIUM, 6 LOW | 1:3.5.8-1.amzn2023.0.5 |
+| libzstd | 1.5.5-1.amzn2023.0.1 | 1 MEDIUM | 1.5.7-2.amzn2023.0.1 |
+
+**The vulnerability database changed, not the image.** The first image (`282a9564…`) has
+the same versions of all these packages. The first scan ran against the database of
+2026-12-04 at 18:45 UTC, the second against that of 2026-12-06 at 00:50 UTC, which knew
+about these CVEs. So the image that was live before had them too; its scan just could not
+see them. A clean scan is clean only for the database of its day.
+
+**The rule since PR #8: the OS packages follow a fixed Amazon Linux 2023 release.**
+- The final stage runs `microdnf --releasever=${AL2023_RELEASE} -y upgrade`. A release
+  (e.g. `2023.12.20261204`) is a frozen snapshot of the repository, so the build stays
+  reproducible.
+- For each round of fixes, the release moves to the newest one: what
+  `https://cdn.amazonlinux.com/al2023/core/mirrors/latest/` points to. It is a one-line
+  change, and it goes through a PR like any other.
+- This replaces the exact-version list of PR #7, which would grow with every advisory.
+- Remove the step when the Lambda base image carries a release at least as new.
+
+With `2023.12.20261204`, against the image of PR #7: 16 of 89 packages change, none is
+added or removed.
+- Fixed CVEs: the 38 findings above (krb5-libs, the four glibc packages, gpgme,
+  sqlite-libs, the two openssl packages, libzstd).
+- Beyond the 38:
+  - curl-minimal and libcurl-minimal (0.4 → 0.5), a fix to the backport of CVE-2026-19931;
+  - libgcc and libstdc++ (0.2 → 0.3), a tuning patch for Neoverse N1;
+  - system-release and amazon-linux-repo-cdn, the release markers.
+- libstdc++ is what duckdb, anp-mcp's query engine, links against.
+
+ 2.10.1, 2026-12-05, against the PyPI advisory
 database): the packages the image installs from `uv.lock` (no dev group, with the `aws`
 group), hashes required.
 - 72 packages, **no known vulnerabilities**.
