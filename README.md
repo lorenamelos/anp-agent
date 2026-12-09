@@ -1,6 +1,7 @@
 # anp-agent
 
 [![CI](https://github.com/lorenamelos/anp-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/lorenamelos/anp-agent/actions/workflows/ci.yml)
+[![Image](https://github.com/lorenamelos/anp-agent/actions/workflows/image.yml/badge.svg)](https://github.com/lorenamelos/anp-agent/actions/workflows/image.yml)
 
 A [LangGraph](https://github.com/langchain-ai/langgraph) agent that answers questions about
 Brazilian oil production, with every number in the answer checked against the tool results
@@ -239,9 +240,10 @@ commit):
 ## Serving on AWS
 
 The repository includes what is needed to serve the agent as an HTTP API: API Gateway (REST
-API) in front of a Lambda function built from a container image, deployed with AWS SAM. It is
-not deployed yet. The decisions, the cost ceiling and the known limits are in
-[docs/adr/0003-serving-on-aws.md](docs/adr/0003-serving-on-aws.md).
+API) in front of a Lambda function built from a container image, deployed with AWS SAM.
+Deployed on AWS (Lambda container image behind a key-protected API Gateway endpoint); access
+by API key on request. No external users. The decisions, the cost ceiling and the known
+limits are in [docs/adr/0003-serving-on-aws.md](docs/adr/0003-serving-on-aws.md).
 
 ```text
 POST /ask   x-api-key: <key>   {"question": "Quanto Búzios produziu em setembro de 2026?"}
@@ -327,6 +329,22 @@ uv run python -m agent_evals.replay_guardrail   # the offline replay above
 
 CI (GitHub Actions) runs `ruff` and the offline tests on every push and pull request, with no
 API key.
+
+### Image checks in CI
+
+A third workflow, `.github/workflows/image.yml`, builds the Lambda image as `sam build` does
+(arm64, same Dockerfile, no build arguments), smoke-tests it offline and scans it with Trivy.
+It runs on pull requests that touch the image, and every Monday on `main`, to catch what the
+vulnerability database learned since. It fails on HIGH or CRITICAL findings with a fix; the
+rest is listed in the job summary. No secret, no AWS, no API call. `image-gate` is a required
+check. The smoke test also runs locally:
+
+```bash
+docker build --platform linux/arm64 -t anp-agent:local . && infra/image-smoke.sh anp-agent:local
+```
+
+Rules, exceptions and what the first run found:
+[docs/adr/0004-image-checks-in-ci.md](docs/adr/0004-image-checks-in-ci.md).
 
 ### Evals in CI
 

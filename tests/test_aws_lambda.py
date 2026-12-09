@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from anp_agent import aws_lambda, request_log
-from anp_agent.config import Settings
+from anp_agent.config import ConfigError, Settings
 from anp_agent.graph import AgentContext
 from anp_agent.llm import load_prices
 from tests.test_graph import FETCH, QUESTION, FakeToolbox, ScriptedLLM, SlowLLM, say, use
@@ -216,15 +216,25 @@ SSM_CALLS: list[dict] = []
 
 
 class FakeSSM:
+    value = SECRET
+
     def get_parameter(self, **kw):
         SSM_CALLS.append(kw)
-        return {"Parameter": {"Value": SECRET}}
+        return {"Parameter": {"Value": self.value}}
+
+
+@pytest.fixture
+def ssm(monkeypatch):
+    """boto3's SSM client, faked; ANP_AGENT_API_KEY_PARAMETER set."""
+    fake = FakeSSM()
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: fake))
+    monkeypatch.setenv("ANP_AGENT_API_KEY_PARAMETER", "/anp-agent/anthropic-api-key")
+    SSM_CALLS.clear()
+    return fake
 
 
 def test_init_reads_the_key_from_ssm_once_and_keeps_it_out_of_the_environment(
-        monkeypatch, stdout_log, tmp_path):
-    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda name: FakeSSM()))
-    monkeypatch.setenv("ANP_AGENT_API_KEY_PARAMETER", "/anp-agent/anthropic-api-key")
+        ssm, monkeypatch, stdout_log, tmp_path):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(aws_lambda, "_service", None)
     started = {}
@@ -233,20 +243,51 @@ def test_init_reads_the_key_from_ssm_once_and_keeps_it_out_of_the_environment(
         started["key"] = key
         return "service"
     monkeypatch.setattr(aws_lambda.Service, "start", staticmethod(start))
-    SSM_CALLS.clear()
     aws_lambda.init()
     assert aws_lambda._service == "service" and started["key"] == SECRET
     assert SSM_CALLS == [{"Name": "/anp-agent/anthropic-api-key", "WithDecryption": True}]
     assert SECRET not in "".join(f"{k}={v}" for k, v in os.environ.items())
 
 
-def test_without_the_parameter_the_sdk_reads_the_environment(monkeypatch):
+def test_the_parameter_wins_over_the_environment(ssm, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-from-the-environment")
+    assert aws_lambda.api_key() == SECRET
+    assert len(SSM_CALLS) == 1
+
+
+def test_an_empty_parameter_is_an_error(ssm, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-from-the-environment")
+    ssm.value = " "
+    with pytest.raises(ConfigError, match="/anp-agent/anthropic-api-key is empty"):
+        aws_lambda.api_key()
+
+
+def test_without_the_parameter_the_key_comes_from_the_environment(monkeypatch):
     monkeypatch.delenv("ANP_AGENT_API_KEY_PARAMETER", raising=False)
-    assert aws_lambda.api_key() is None
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-local")
+    assert aws_lambda.api_key() == "sk-ant-local"
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_no_key_at_all_fails_the_init_early_and_clearly(monkeypatch, stdout_log, caplog, value):
+    monkeypatch.delenv("ANP_AGENT_API_KEY_PARAMETER", raising=False)
+    if value is None:
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", value)
+    monkeypatch.setattr(aws_lambda, "_service", None)
+    started = []
+    monkeypatch.setattr(aws_lambda.Service, "start", staticmethod(started.append))
+    with caplog.at_level(logging.ERROR, logger="anp_agent.lambda"):
+        assert call({"question": QUESTION})[1]["error"]["code"] == "service_unavailable"
+    assert started == []
+    assert ("init failed: ConfigError: no Anthropic key: set ANP_AGENT_API_KEY_PARAMETER"
+            in caplog.text)
 
 
 def test_a_failed_init_answers_503_and_is_retried(monkeypatch, stdout_log, caplog):
     monkeypatch.delenv("ANP_AGENT_API_KEY_PARAMETER", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-local")
     monkeypatch.setattr(aws_lambda, "_service", None)
     attempts = []
 

@@ -20,7 +20,10 @@ RUN uv export --frozen --no-dev --group aws --no-emit-project --no-emit-package 
     && uv pip install -r /tmp/requirements.txt
 COPY vendor/anp-mcp vendor/anp-mcp
 COPY src src
+# pip is not needed at run time (uv installs), and its vendored packages (urllib3, msgpack,
+# setuptools) lag behind their fixes: scanners report them (docs/adr/0004).
 RUN uv pip install --no-deps ./vendor/anp-mcp . \
+    && uv pip uninstall pip \
     && python -c "import anp_agent.aws_lambda, anp_mcp.server"
 
 # The dataset at a pinned commit (tag v2026.09), read by anp-mcp from ANP_MCP_DATA_DIR: no
@@ -46,6 +49,10 @@ RUN microdnf --releasever=${AL2023_RELEASE} -y upgrade \
 ARG DATASET_COMMIT=e83bdcfbc2b4507cfca910c9ad045ff5a624dc2c
 LABEL org.opencontainers.image.source="https://github.com/lorenamelos/anp-agent" \
       anp.dataset.revision="${DATASET_COMMIT}"
+# The build stage's site-packages replaces the base image's, it is not merged into it: a COPY
+# on top would keep the base's pip and the metadata of older boto3 and botocore. It still
+# has what the base had and the runtime needs (awslambdaric).
+RUN rm -rf /var/lang/lib/python3.13/site-packages
 COPY --from=build /var/lang/lib/python3.13/site-packages /var/lang/lib/python3.13/site-packages
 COPY --from=build /opt/anp-data /opt/anp-data
 COPY vendor/anp-mcp/evals/pricing.yaml ${LAMBDA_TASK_ROOT}/pricing.yaml

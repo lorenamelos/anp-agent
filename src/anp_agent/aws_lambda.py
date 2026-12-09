@@ -16,7 +16,9 @@ margin; the question gets the time up to it, at most settings.question_timeout_s
 
 The Anthropic key is read once from SSM Parameter Store (SecureString; the parameter's name
 is in ANP_AGENT_API_KEY_PARAMETER) and passed to the client: it never enters the
-environment. Without that variable (local runs only), the SDK reads ANTHROPIC_API_KEY.
+environment. When that variable is set, ANTHROPIC_API_KEY is ignored. Without it (local
+runs, the image smoke test in CI), the key is ANTHROPIC_API_KEY. No key, or an empty one,
+fails the init with a clear message, as a failed SSM call does.
 
 The request-log/v1 line goes to stdout, alone on its line, so Logs Insights discovers its
 fields (docs/observability.md). The body never carries internal error text; the log does.
@@ -39,13 +41,14 @@ from typing import Any
 from mcp.client.stdio import StdioServerParameters
 
 from anp_agent import llm, request_log
-from anp_agent.config import Settings
+from anp_agent.config import ConfigError, Settings
 from anp_agent.graph import AgentContext, answer
 from anp_agent.mcp_client import AnpToolbox
 
 MAX_BODY_BYTES = 4096
 MAX_QUESTION_CHARS = 500  # the longest eval question has 96; the log keeps 200
 KEY_PARAMETER = "ANP_AGENT_API_KEY_PARAMETER"
+KEY_ENV = "ANTHROPIC_API_KEY"
 PRICING = "ANP_AGENT_PRICING"
 STDERR = Path("/dev/stderr")  # anp-mcp's stderr: the only writable directory is /tmp
 STDERR_FALLBACK = Path("/tmp/anp-mcp.stderr.log")
@@ -110,15 +113,23 @@ def configure_logging(secret: str | None = None) -> logging.Handler:
     return handler
 
 
-def api_key() -> str | None:
-    """The Anthropic key from SSM, or None to let the SDK read ANTHROPIC_API_KEY (local)."""
+def api_key() -> str:
+    """The Anthropic key: from SSM when ANP_AGENT_API_KEY_PARAMETER is set (ANTHROPIC_API_KEY
+    is then ignored), else ANTHROPIC_API_KEY. ConfigError when there is none."""
     name = os.environ.get(KEY_PARAMETER)
-    if not name:
-        return None
-    import boto3
+    if name:
+        import boto3
 
-    ssm = boto3.client("ssm")
-    return ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+        ssm = boto3.client("ssm")
+        key = ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
+        if not key.strip():
+            raise ConfigError(f"the SSM parameter {name} is empty")
+        return key
+    key = os.environ.get(KEY_ENV, "")
+    if not key.strip():
+        raise ConfigError(f"no Anthropic key: set {KEY_PARAMETER} (an SSM parameter name) "
+                          f"or {KEY_ENV}")
+    return key
 
 
 def server() -> StdioServerParameters:
@@ -144,7 +155,7 @@ class Service:
     stack: contextlib.AsyncExitStack | None = None
 
     @classmethod
-    def start(cls, key: str | None) -> "Service":
+    def start(cls, key: str) -> "Service":
         settings = Settings.from_env()
         prices = llm.load_prices(Path(os.environ.get(PRICING) or llm.PRICING), required=True)
         model = llm.make_llm(settings, api_key=key)
@@ -188,7 +199,7 @@ def init() -> None:
     try:
         key = api_key()
         _service = Service.start(key)
-    except Exception as e:  # noqa: BLE001 - SSM denied, no prices, anp-mcp did not start
+    except Exception as e:  # noqa: BLE001 - no key, SSM denied, no prices, anp-mcp down
         log.error("init failed: %s", _describe(e, key))
     finally:
         configure_logging(key)
