@@ -42,7 +42,7 @@ FROM ${BASE}
 # repository, so the build stays reproducible. The Lambda base image lags behind the fixes
 # (ADR 0003, "Vulnerabilities in the image"). For each round of fixes, move the release to
 # the newest one (what https://cdn.amazonlinux.com/al2023/core/mirrors/latest/ points to).
-ARG AL2023_RELEASE=2023.12.20261204
+ARG AL2023_RELEASE=2023.12.20261109
 RUN microdnf --releasever=${AL2023_RELEASE} -y upgrade \
     && microdnf clean all \
     && rpm -q system-release
