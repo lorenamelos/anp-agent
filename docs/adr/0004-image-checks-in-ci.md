@@ -65,7 +65,7 @@ The three 400/413 answers come before the handler looks at the service, so they 
 with a broken init. The anp-mcp check is what proves the init.
 
 The 10 s ceiling catches only gross regressions: the runner has 4 vCPUs, Lambda at 1024 MB
-about 0.58. Locally (Apple Silicon) the first invocation takes 1.4 s.
+about 0.58. The first invocation takes 2.7 s on the runner, 1.4 s locally (Apple Silicon).
 
 **The key.** The init needs one, and the smoke test passes a placeholder
 (`ANTHROPIC_API_KEY=ci-smoke-placeholder`) that nothing ever sends. To make this safe, the
@@ -161,8 +161,15 @@ setuptools 70.3.0, vendored inside the **base image's pip** (`pip/_vendor`).
 ## Consequences
 
 - The ruleset requires `test`, `gate` and `image-gate`.
-- A PR that touches the image takes about 3 minutes more (more on a cold cache); others,
-  seconds.
+- Measured on PR #9, the image job's wall time:
+
+  | Run | Build | Smoke | Scan + gate | Job |
+  |---|---|---|---|---|
+  | PR, cold cache | 83 s | 5 s | 20 s | 2 min 11 s |
+  | PR, warm cache | 57 s | 5 s | 21 s | 1 min 43 s |
+  | Manual, no cache (as the weekly run) | 86 s | 5 s | 21 s | 2 min 12 s |
+
+  A PR that does not touch the image: `changes` and `image-gate`, seconds.
 - Free: standard runners, ARM included, cost nothing in public repositories.
 - A finding can fail a PR that did not cause it: the database moved. That is the point; the
   summary says what to change.
