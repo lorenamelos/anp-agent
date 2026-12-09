@@ -45,6 +45,8 @@ case 8.7–18.7 s), max 23.8 s, n = 105 answers. No answer was over 25 s.
   - The key is read once per execution environment and passed to the client. It never
     enters the environment, the template, the repository or a log line.
   - A logging filter replaces it, should it ever appear in a message.
+  - With the parameter's name set, `ANTHROPIC_API_KEY` is ignored. Without any key, or with
+    an empty one, the init fails with a clear message (ADR 0004).
   - The anp-mcp subprocess gets no `AWS_*` variables.
 - **Two stacks.**
   - `anp-agent-ecr` (`infra/ecr.yaml`): the image repository. It keeps the 3 newest images
@@ -268,7 +270,7 @@ added or removed.
   - system-release and amazon-linux-repo-cdn, the release markers.
 - libstdc++ is what duckdb, anp-mcp's query engine, links against.
 
- 2.10.1, 2026-12-05, against the PyPI advisory
+**Python dependencies** (`pip-audit` 2.10.1, 2026-12-05, against the PyPI advisory
 database): the packages the image installs from `uv.lock` (no dev group, with the `aws`
 group), hashes required.
 - 72 packages, **no known vulnerabilities**.
@@ -279,10 +281,12 @@ group), hashes required.
 **Limits:**
 - ECR basic scanning sees only operating-system packages, never the Python packages in
   `site-packages`.
-- The Python side was audited once, by hand. Nothing re-checks it in CI or after a new
-  advisory.
 - ECR rescans only on push, so a vulnerability published later shows up at the next
   deploy.
+
+Both are covered since PR #9 by the image checks in CI, on every PR that touches the image
+and every week (ADR 0004). Their first run found 5 HIGH findings in the base image's pip,
+which the `pip-audit` above could not see; the image no longer has pip.
 
 ## Alternatives
 

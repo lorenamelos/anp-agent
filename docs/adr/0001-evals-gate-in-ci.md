@@ -142,6 +142,8 @@ instrument also needs a new baseline.
 - Changes to `main` go through pull requests. A ruleset requires the `test` (CI) and `gate`
   (Evals) checks and blocks force pushes. Direct pushes end, including for docs. A docs-only
   PR passes in seconds: the evals are skipped and `gate` is green.
+- Since PR #9 the ruleset also requires `image-gate` (Image), built the same way
+  ([ADR 0004](0004-image-checks-in-ci.md)).
 - A PR that edits `evals.yml` runs its own version of the workflow, so it could weaken the
   gate. Review it as such.
 - One key, in its own Anthropic workspace with a monthly spend limit. That limit is the real

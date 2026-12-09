@@ -1,0 +1,9 @@
+# Accepted findings of the image scan (docs/adr/0004-image-checks-in-ci.md). Empty is the
+# normal state. An entry is a decision, not a silencer:
+#   - id:          the CVE or GHSA id
+#     purls:       the exact package, e.g. pkg:rpm/amazon/glibc@2.34-231.amzn2023.0.6
+#     statement:   why it is accepted (not reachable, no fix that applies, ...)
+#     added:       the day it was added, YYYY-MM-DD
+#     expired_at:  at most 90 days after `added`; from then on Trivy reports it again
+# tests/test_image_ci.py enforces the fields and the 90 days.
+vulnerabilities: []
