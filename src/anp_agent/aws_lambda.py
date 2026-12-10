@@ -193,7 +193,7 @@ _service: Service | None = None
 
 def init() -> None:
     """The init phase: logging, the key and the service. A failure is logged and retried on
-    the next invocation, which answers 503 meanwhile."""
+    the next invocation, which answers 503 meanwhile, whatever its body."""
     global _service
     key = None
     try:
@@ -265,14 +265,16 @@ def error(code: str, request_id: str) -> dict:
 def handler(event: dict, context: Any) -> dict:
     request_id = context.aws_request_id
     deadline_at = deadline(event, context)  # before a retried init, which takes time too
-    try:
-        question = parse(event)
-    except InvalidRequest as e:
-        return error(e.code, request_id)
+    # The service before the body: a failed init answers 503 to any request, so the 400 of
+    # infra/warm.sh proves the init completed.
     if _service is None:
         init()
         if _service is None:
             return error("service_unavailable", request_id)
+    try:
+        question = parse(event)
+    except InvalidRequest as e:
+        return error(e.code, request_id)
     try:
         result = _service.ask(question, request_id, deadline_at)
     except Exception as e:  # noqa: BLE001 - answer() itself does not raise; anything else

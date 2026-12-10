@@ -258,6 +258,9 @@ POST /ask   x-api-key: <key>   {"question": "Quanto Búzios produziu em setembro
 | 403 / 429 | from API Gateway: no or wrong key; throttle (1/s, burst 2) or daily quota (100) |
 | 502 / 503 / 504 | the language model failed; the data server or the service is unavailable; timeout with no data yet |
 
+A 503 `service_unavailable` comes first: while the service cannot start, every request gets
+it, before the body is checked.
+
 Errors have the shape `{"error": {"code": "...", "message": "..."}, "request_id": "..."}`.
 The `request_id` is the Lambda's, and it is also on the request log line.
 

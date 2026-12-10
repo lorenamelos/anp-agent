@@ -82,13 +82,16 @@ def stdout_log():
     aws_lambda._log_handler = None
 
 
+class ReadyService:
+    """A started service that an invalid request must never reach."""
+
+    def ask(self, *args, **kwargs):
+        raise AssertionError("an invalid request must not reach the agent")
+
+
 @pytest.fixture
-def no_service(monkeypatch):
-    """Validation answers without the service: starting it here would be a failure."""
-    def boom():
-        raise AssertionError("the service must not start for an invalid request")
-    monkeypatch.setattr(aws_lambda, "_service", None)
-    monkeypatch.setattr(aws_lambda, "init", boom)
+def ready_service(monkeypatch):
+    monkeypatch.setattr(aws_lambda, "_service", ReadyService())
 
 
 @pytest.mark.parametrize(("body", "b64", "status", "code"), [
@@ -106,7 +109,7 @@ def no_service(monkeypatch):
     ({"question": "x" * 5000}, False, 413, "body_too_large"),
     ({"question": "x" * 5000}, True, 413, "body_too_large"),
 ])
-def test_invalid_requests(no_service, body, b64, status, code):
+def test_invalid_requests(ready_service, body, b64, status, code):
     if body == "!!not base64!!":  # sent as is, flagged as base64
         out = aws_lambda.handler({"body": body, "isBase64Encoded": True}, CONTEXT)
         got_status, got = out["statusCode"], json.loads(out["body"])
@@ -264,8 +267,8 @@ def test_an_empty_parameter_is_an_error(ssm, monkeypatch):
 
 def test_without_the_parameter_the_key_comes_from_the_environment(monkeypatch):
     monkeypatch.delenv("ANP_AGENT_API_KEY_PARAMETER", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-local")
-    assert aws_lambda.api_key() == "sk-ant-local"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    assert aws_lambda.api_key() == "test-key-not-real"
 
 
 @pytest.mark.parametrize("value", [None, "", "  "])
@@ -287,7 +290,7 @@ def test_no_key_at_all_fails_the_init_early_and_clearly(monkeypatch, stdout_log,
 
 def test_a_failed_init_answers_503_and_is_retried(monkeypatch, stdout_log, caplog):
     monkeypatch.delenv("ANP_AGENT_API_KEY_PARAMETER", raising=False)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-local")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
     monkeypatch.setattr(aws_lambda, "_service", None)
     attempts = []
 
@@ -300,6 +303,49 @@ def test_a_failed_init_answers_503_and_is_retried(monkeypatch, stdout_log, caplo
         assert call({"question": QUESTION})[0] == 503
     assert len(attempts) == 2
     assert "init failed: FileNotFoundError: no prices" in caplog.text
+
+
+@pytest.fixture
+def failed_init(monkeypatch):
+    """No service yet; each init attempt is recorded and, by default, fails."""
+    monkeypatch.delenv("ANP_AGENT_API_KEY_PARAMETER", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(aws_lambda, "_service", None)
+    attempts = []
+
+    def start(key):
+        attempts.append(key)
+        raise FileNotFoundError("no prices in /var/task/pricing.yaml")
+    monkeypatch.setattr(aws_lambda.Service, "start", staticmethod(start))
+    return attempts
+
+
+def test_a_failed_init_answers_503_even_to_an_invalid_body(failed_init, stdout_log, caplog):
+    with caplog.at_level(logging.ERROR, logger="anp_agent.lambda"):
+        status, body, _ = call("{not json")
+    assert (status, body["error"]["code"]) == (503, "service_unavailable")
+    assert len(failed_init) == 1
+    assert "init failed: FileNotFoundError: no prices" in caplog.text
+
+
+def test_an_init_that_succeeds_on_retry_then_validates_the_body(
+        failed_init, monkeypatch, stdout_log):
+    monkeypatch.setattr(aws_lambda.Service, "start", staticmethod(lambda key: ReadyService()))
+    status, body, _ = call("{not json")
+    assert (status, body["error"]["code"]) == (400, "invalid_json")
+    assert isinstance(aws_lambda._service, ReadyService)
+
+
+def test_no_key_at_all_answers_503_to_an_invalid_body(monkeypatch, stdout_log, caplog):
+    monkeypatch.delenv("ANP_AGENT_API_KEY_PARAMETER", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(aws_lambda, "_service", None)
+    with caplog.at_level(logging.ERROR, logger="anp_agent.lambda"):
+        assert call("{not json")[:2] == (503, {
+            "error": {"code": "service_unavailable",
+                      "message": aws_lambda.ERRORS["service_unavailable"][1]},
+            "request_id": CONTEXT.aws_request_id})
+    assert "init failed: ConfigError: no Anthropic key" in caplog.text
 
 
 def test_service_start_requires_prices(monkeypatch, tmp_path):
