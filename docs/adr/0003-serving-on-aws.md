@@ -288,6 +288,23 @@ Both are covered since PR #9 by the image checks in CI, on every PR that touches
 and every week (ADR 0004). Their first run found 5 HIGH findings in the base image's pip,
 which the `pip-audit` above could not see; the image no longer has pip.
 
+**Third round, before the redeploy of PR #9 (2026-12-10).** ECR's scan on push of the
+image built from `main` (`sha256:3b210e8f…`, `AL2023_RELEASE` 2023.12.20261204) found 5 HIGH
+with a fix, published after the CI scan of the day before:
+
+| Package | Version in the image | CVE | Fixed in |
+|---|---|---|---|
+| glibc, glibc-common, glibc-minimal-langpack, glibc-langpack-en | 2.34-231.amzn2023.0.7 | CVE-2026-136270 (7.8, `AV:L`; ALAS2023-2026-3597, 2026-12-09) | 2.34-231.amzn2023.0.8 |
+| libyaml | 0.2.5-5.amzn2023.0.2 | CVE-2026-44842 (7.5; ALAS2023-2026-3601) | 0.2.5-5.amzn2023.0.3 |
+
+- The CI scan of 2026-12-09 used a database from 13:20 UTC that day, before these
+  advisories: the same lesson as the second round.
+- The change set was deleted unexecuted, and `AL2023_RELEASE` moved to 2023.12.20261209,
+  the newest release, which carries both fixes.
+- **The image in production** (`sha256:0d61f019…`, `ecf72aa`), scanned with Trivy and the
+  database of 2026-12-10, has these 5 **and** the 5 Python findings in the base image's pip
+  (ADR 0004): 10 HIGH with a fix. The next deploy fixes both groups at once.
+
 ## Alternatives
 
 | Decision | Chosen | Alternative, and when it becomes worth it |
