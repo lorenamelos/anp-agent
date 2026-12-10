@@ -1,7 +1,8 @@
 # ADR 0003: serving on AWS
 
 Status: accepted, 2026-12-03. Deployed to us-east-1 on 2026-12-04; measured on Lambda
-below. The per-request deadline was added on 2026-12-05.
+below. The per-request deadline was added on 2026-12-05. Redeployed on 2026-12-10
+(`687af54`, see "Redeploy of 2026-12-10").
 
 ## Context
 
@@ -199,13 +200,18 @@ timeout  = min(end − 1.5 s − now, 25 s)
   environment kept warm. That is not worth it for 100 questions a day.
 
 **Warm-up after each deploy** (`infra/warm.sh`):
-- It fetches the API key without printing it and sends a body that is not JSON. The init
-  runs in full (SSM, imports, anp-mcp), and the function answers 400 `invalid_json` with no
-  LLM call.
+- It fetches the API key without printing it and sends a body that is not JSON. The
+  request starts an execution environment, whose init runs (SSM, imports, anp-mcp), and the
+  function answers 400 `invalid_json` with no LLM call.
 - It retries for up to 3 minutes on 403 (the key reaching the usage plan) and on 504 (the
   first cold start of a new image).
-- It succeeds only on 400 `invalid_json`. So it also checks the whole path: key, usage plan,
-  API and Lambda.
+- It succeeds only on 400 `invalid_json`. So it checks the path to the function: API key,
+  usage plan, API and Lambda.
+- **It does not prove the init.** `init()` catches its own failures (no key, SSM denied,
+  anp-mcp down), logs `init failed` and leaves the service unset, and the handler answers a
+  body that is not JSON before it looks at the service. So a failed init still gives 400
+  here; only a real question gets the 503. After a deploy, look for `init failed` in the
+  log, or send a real question.
 - **Limit:** it warms one of up to 3 environments, and only until Lambda recycles it. It
   covers the first question after a deploy, not cold starts in general; the deadline does.
 
@@ -304,6 +310,30 @@ with a fix, published after the CI scan of the day before:
 - **The image in production** (`sha256:0d61f019…`, `ecf72aa`), scanned with Trivy and the
   database of 2026-12-10, has these 5 **and** the 5 Python findings in the base image's pip
   (ADR 0004): 10 HIGH with a fix. The next deploy fixes both groups at once.
+
+### Redeploy of 2026-12-10
+
+Deployed from the maintainer's machine (`sam build`, a change set reviewed before it was
+executed), as before. The API is still reached only with its key.
+
+- **Commit** `687af54`. **Image**
+  `sha256:bfdeec4dff4e2bebec5e62ffd1c80d7e4c106a13ff881ac259f521544b932a23`
+  (`AL2023_RELEASE` 2023.12.20261209, no pip). Stack `UPDATE_COMPLETE` at 18:32 UTC.
+- **ECR scan on push of that digest: 0 findings**, database of 2026-12-10. The image it
+  replaced (`sha256:0d61f019…`) had 10 HIGH with a fix: 5 in OS packages (glibc, libyaml)
+  and 5 in Python packages vendored in the base image's pip.
+- **Cold start.** The first one of the new image passed the init phase's limit again:
+  `INIT_REPORT Init Duration: 9999.80 ms Status: timeout`. Lambda ran the init again inside
+  the invocation: `Duration: 7660.54 ms`, 383 MB. Unlike the first deploy (2026-12-04,
+  18,905 ms), the retried init was short enough: the request ended in about 21 s, under API
+  Gateway's 29 s, so there was no 504 and `infra/warm.sh` got its 400 on the first try. The
+  first real question then found the environment warm (no `INIT` in its `REPORT`).
+- **The 400 of the warm-up does not prove the init:** the handler answers it before it uses
+  the service. The real question does.
+- **Real question** ("Quanto Búzios produziu em setembro de 2026?"): 200 `answered`,
+  `Duration: 4310.23 ms` in the `REPORT`, 401 MB, US$ 0.0007, 3 LLM calls and 2 tool calls.
+  The key was read from SSM: the production path of the init is intact after the changes
+  made for the CI smoke test (ADR 0004).
 
 ## Alternatives
 
