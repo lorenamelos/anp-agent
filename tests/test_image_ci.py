@@ -14,8 +14,8 @@ from infra import scan_summary
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "infra" / "template.yaml"
 IMAGE_WORKFLOW = ROOT / ".github" / "workflows" / "image.yml"
-# ci.yml follows the same rules from the next PR on
-PINNED_WORKFLOWS = [IMAGE_WORKFLOW, ROOT / ".github" / "workflows" / "evals.yml"]
+PINNED_WORKFLOWS = [IMAGE_WORKFLOW, ROOT / ".github" / "workflows" / "evals.yml",
+                    ROOT / ".github" / "workflows" / "ci.yml"]
 TRIVYIGNORE = ROOT / ".trivyignore.yaml"
 MAX_EXCEPTION_DAYS = 90
 
@@ -79,7 +79,8 @@ def test_workflow_rules(path):
             assert re.search(r"#\s*v\d", line), f"no version comment: {line}"
     for step in steps(data):
         if step.get("uses", "").startswith("actions/checkout@"):
-            assert step["with"]["persist-credentials"] is False
+            assert step.get("with", {}).get("persist-credentials") is False, \
+                f"checkout without persist-credentials: false: {step}"
 
 
 def test_the_image_jobs_use_no_secret():
