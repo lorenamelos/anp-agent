@@ -204,14 +204,15 @@ timeout  = min(end − 1.5 s − now, 25 s)
   request starts an execution environment, whose init runs (SSM, imports, anp-mcp), and the
   function answers 400 `invalid_json` with no LLM call.
 - It retries for up to 3 minutes on 403 (the key reaching the usage plan) and on 504 (the
-  first cold start of a new image).
+  first cold start of a new image), and up to 3 times on 503 `service_unavailable` from the
+  handler (each request retries the init). A 503 without that body comes from the
+  infrastructure and fails at once, with the body shown.
 - It succeeds only on 400 `invalid_json`. So it checks the path to the function: API key,
   usage plan, API and Lambda.
-- **It does not prove the init.** `init()` catches its own failures (no key, SSM denied,
-  anp-mcp down), logs `init failed` and leaves the service unset, and the handler answers a
-  body that is not JSON before it looks at the service. So a failed init still gives 400
-  here; only a real question gets the 503. After a deploy, look for `init failed` in the
-  log, or send a real question.
+- **It proves the init completed** (SSM read, client built, anp-mcp started), **not that
+  Anthropic accepts the key**; the real question proves that. Since PR #12, the handler
+  checks the service before the body, so a failed init answers 503 to any request. Before,
+  a failed init still gave 400 here.
 - **Limit:** it warms one of up to 3 environments, and only until Lambda recycles it. It
   covers the first question after a deploy, not cold starts in general; the deadline does.
 
@@ -328,8 +329,8 @@ executed), as before. The API is still reached only with its key.
   18,905 ms), the retried init was short enough: the request ended in about 21 s, under API
   Gateway's 29 s, so there was no 504 and `infra/warm.sh` got its 400 on the first try. The
   first real question then found the environment warm (no `INIT` in its `REPORT`).
-- **The 400 of the warm-up does not prove the init:** the handler answers it before it uses
-  the service. The real question does.
+- **The 400 of the warm-up did not prove the init then:** the handler answered it before it
+  used the service (changed in PR #12). The real question does.
 - **Real question** ("Quanto Búzios produziu em setembro de 2026?"): 200 `answered`,
   `Duration: 4310.23 ms` in the `REPORT`, 401 MB, US$ 0.0007, 3 LLM calls and 2 tool calls.
   The key was read from SSM: the production path of the init is intact after the changes

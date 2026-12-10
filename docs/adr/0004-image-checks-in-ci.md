@@ -60,9 +60,16 @@ requests are sent from inside the container (`docker exec … curl`).
 | The init time | the first invocation, init included, under 10 s (Lambda's limit for the init phase) |
 | Nothing written | `docker diff` empty, `/tmp` empty |
 | Imports and data | `import anp_agent.aws_lambda, anp_mcp.server` and a duckdb count on the parquet |
+| The init fails closed | the same image with no key: 503 `service_unavailable` to an invalid body, and `init failed` in the log |
 
-The three 400/413 answers come before the handler looks at the service, so they would pass
-with a broken init. The anp-mcp check is what proves the init.
+Since PR #12 the handler checks the service before the body: a failed init answers 503 to
+any request. So the three 400/413 answers also prove the init completed, and the no-key
+case proves the opposite path. Before, they came first and would have passed with a broken
+init; the anp-mcp check stays as a direct proof.
+
+The no-key container sets no SSM parameter, so boto3 is never called; it runs with
+`--network none` and `AWS_EC2_METADATA_DISABLED=true` all the same. Its 503 comes in about
+0.7 s (the init fails in 0.4–0.6 s). The smoke step has a 5-minute timeout.
 
 The 10 s ceiling catches only gross regressions: the runner has 4 vCPUs, Lambda at 1024 MB
 about 0.58. The first invocation takes 2.7 s on the runner, 1.4 s locally (Apple Silicon).

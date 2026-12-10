@@ -90,6 +90,7 @@ jobs:
           cache-from: type=gha,scope=image
           cache-to: type=gha,scope=image,mode=max
       - name: Smoke test (offline, no key)
+        timeout-minutes: 5
         run: infra/image-smoke.sh "$IMAGE"
       - name: Install Trivy (checksum verified)
         run: |
