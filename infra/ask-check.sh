@@ -8,8 +8,8 @@
 #   EXPECTED_COMMIT=abc1234 infra/ask-check.sh
 #   STACK=anp-agent AWS_REGION=us-east-1 QUESTION="..." EXPECTED_COMMIT=abc1234 infra/ask-check.sh
 #
-# The API key's value goes to a temporary header file (mode 600, removed on exit), as in
-# warm.sh. It asks once: a second attempt would be a second paid question. The request-log
+# The API key's value goes to a temporary header file (mode 600, removed on exit), masked
+# first in GitHub Actions, as in warm.sh. It asks once: a second attempt would be a second paid question. The request-log
 # line can take a few seconds to reach CloudWatch, so the log is read for up to 90 s.
 # With GITHUB_STEP_SUMMARY set (in CI), the results also go to the job's summary.
 set -euo pipefail
@@ -32,8 +32,11 @@ header=$(mktemp)
 body=$(mktemp)
 trap 'rm -f "${header}" "${body}"' EXIT
 chmod 600 "${header}"
-printf 'x-api-key: %s\n' "$(aws apigateway get-api-key --region "${region}" \
-  --api-key "${key_id}" --include-value --query value --output text)" > "${header}"
+key=$(aws apigateway get-api-key --region "${region}" --api-key "${key_id}" --include-value \
+  --query value --output text)
+if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::${key}"; fi
+printf 'x-api-key: %s\n' "${key}" > "${header}"
+unset key
 
 fail() {
   echo "ask-check: ${1}"

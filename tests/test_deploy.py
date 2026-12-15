@@ -83,6 +83,56 @@ def test_aws_credentials_only_after_the_image_checks():
                 assert s["with"]["role-session-name"] == f"{name}-${{{{ github.run_id }}}}"
 
 
+# what fetches or runs code that is not the runner's or this repository's
+DOWNLOADS = re.compile(r"\b(uvx?|pip3?|pipx|npx?|curl|wget|go install|docker (pull|run|buildx))\b")
+
+
+def test_no_downloaded_code_runs_once_aws_credentials_are_there():
+    # a compromised package or action could use the role (ADR 0005)
+    for name, job in deploy()["jobs"].items():
+        steps = job["steps"]
+        credentials = next(i for i, s in enumerate(steps) if s.get("uses", "").startswith(
+            "aws-actions/configure-aws-credentials@"))
+        for s in steps[credentials + 1:]:
+            assert "uses" not in s, f"{name}: an action after the credentials: {s['uses']}"
+            assert not DOWNLOADS.search(s.get("run", "")), f"{name}: {s.get('name')}"
+    plan = deploy()["jobs"]["plan"]["steps"]
+    accepted = next(i for i, s in enumerate(plan) if "ecr_check.py accepted" in s.get("run", ""))
+    assert "uv run" in plan[accepted]["run"]
+    assert accepted < next(i for i, s in enumerate(plan)
+                           if s.get("uses", "").startswith("aws-actions/configure-aws-credentials@"))
+
+
+@pytest.mark.parametrize("script", ["changeset_check.py", "ecr_check.py"])
+def test_the_checks_after_the_credentials_need_only_the_standard_library(script):
+    import ast
+    import sys
+
+    tree = ast.parse((ROOT / "infra" / script).read_text())
+    for node in tree.body:  # module level: runs whatever the subcommand
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module]
+            for n in names:
+                assert n.split(".")[0] in sys.stdlib_module_names, f"{script}: {n}"
+    lazy = [n for n in ast.walk(tree) if isinstance(n, ast.Import) and n not in tree.body]
+    assert all(a.name == "yaml" for n in lazy for a in n.names)  # only in `accepted`
+
+
+@pytest.mark.parametrize("script", ["warm.sh", "ask-check.sh"])
+def test_the_api_key_is_masked_before_any_use(script):
+    lines = (ROOT / "infra" / script).read_text().splitlines()
+    fetch = next(i for i, line in enumerate(lines)
+                 if line.startswith("key=$(aws apigateway get-api-key"))
+    uses = [i for i, line in enumerate(lines) if "${key}" in line]
+    assert uses and uses[0] > fetch
+    # the mask comes first; the only other use writes the header file; then the key is gone
+    assert [lines[i] for i in uses] == [
+        'if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::${key}"; fi',
+        lines[uses[1]]]
+    assert lines[uses[1]].startswith("printf 'x-api-key: %s\\n' \"${key}\" > ")
+    assert lines[uses[1] + 1] == "unset key"
+
+
 def test_deploy_runs_only_after_an_allowed_change_set():
     data = deploy()
     assert data["jobs"]["deploy"]["if"] == "needs.plan.outputs.verdict == 'allowed'"

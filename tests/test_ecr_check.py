@@ -3,6 +3,7 @@ docs/adr/0005-continuous-delivery.md): one git-* tag per digest, a single-platfo
 the pushed image is the checked one, and ECR's scan fails on any HIGH or CRITICAL."""
 
 import datetime as dt
+import json
 
 import pytest
 
@@ -95,3 +96,18 @@ def test_accepted_ids_skip_expired_entries(tmp_path):
     assert ecr_check.accepted_ids(path, dt.date(2026, 12, 14)) == {"CVE-2026-1"}
     path.write_text("vulnerabilities: []\n")
     assert ecr_check.accepted_ids(path, dt.date(2026, 12, 14)) == set()
+
+
+def test_accepted_ids_reach_the_scan_as_json(tmp_path, capsys):
+    # `accepted` (pyyaml) runs before the AWS credentials; `scan` reads its JSON
+    ignore = tmp_path / ".trivyignore.yaml"
+    ignore.write_text("vulnerabilities:\n  - id: CVE-2026-1\n    expired_at: 2999-01-01\n")
+    assert ecr_check.main(["accepted", str(ignore)]) == 0
+    accepted = tmp_path / "accepted.json"
+    accepted.write_text(capsys.readouterr().out)
+    assert json.loads(accepted.read_text()) == ["CVE-2026-1"]
+    report = tmp_path / "findings.json"
+    report.write_text(json.dumps(findings(("CVE-2026-1", "HIGH"))))
+    assert ecr_check.main(["scan", str(report), "--accepted", str(accepted)]) == 0
+    report.write_text(json.dumps(findings(("CVE-2026-9", "HIGH"))))
+    assert ecr_check.main(["scan", str(report), "--accepted", str(accepted)]) == 1

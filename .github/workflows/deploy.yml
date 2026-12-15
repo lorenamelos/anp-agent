@@ -98,6 +98,13 @@ jobs:
           image: ${{ env.IMAGE }}
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         if: ${{ !inputs.digest }}
+      # The only step that runs a downloaded package (pyyaml): before the AWS credentials.
+      # From here on, only the runner's tools and this repository's code (tests/test_deploy.py).
+      - name: Findings accepted in .trivyignore.yaml
+        if: ${{ !inputs.digest }}
+        run: |
+          uv run --no-project --with pyyaml==6.0.4 python infra/ecr_check.py accepted \
+            .trivyignore.yaml > accepted-findings.json
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -125,7 +132,13 @@ jobs:
           docker push "${ECR_REPOSITORY}:${tag}"
           digest=$(aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
             --image-ids imageTag="${tag}" --query 'imageDetails[0].imageDigest' --output text)
-          docker buildx imagetools inspect --raw "${ECR_REPOSITORY}@${digest}" > manifest.json
+          aws ecr batch-get-image --repository-name "${ECR_REPOSITORY#*/}" \
+            --image-ids imageDigest="${digest}" \
+            --accepted-media-types application/vnd.oci.image.manifest.v1+json \
+              application/vnd.docker.distribution.manifest.v2+json \
+              application/vnd.oci.image.index.v1+json \
+              application/vnd.docker.distribution.manifest.list.v2+json \
+            --query 'images[0].imageManifest' --output text > manifest.json
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           echo "local-id=$(docker image inspect --format '{{.Id}}' "${IMAGE}")" >> "$GITHUB_OUTPUT"
       - name: Check the image in ECR
@@ -156,8 +169,8 @@ jobs:
             --image-id imageDigest="${DIGEST}" || true
           aws ecr describe-image-scan-findings --repository-name "${ECR_REPOSITORY#*/}" \
             --image-id imageDigest="${DIGEST}" > findings.json
-          uv run --no-project --with pyyaml==6.0.4 python infra/ecr_check.py scan \
-            findings.json --accepted .trivyignore.yaml >> "$GITHUB_STEP_SUMMARY"
+          python3 infra/ecr_check.py scan findings.json --accepted accepted-findings.json \
+            >> "$GITHUB_STEP_SUMMARY"
       - name: Live image
         id: live
         run: |

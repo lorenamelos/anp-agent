@@ -1,23 +1,28 @@
 """Checks of the image in ECR, in the CD's `plan` (docs/adr/0005-continuous-delivery.md).
 
+    python3 infra/ecr_check.py accepted .trivyignore.yaml > ACCEPTED.json   # needs pyyaml
     python3 infra/ecr_check.py image DESCRIBE_IMAGES.json [--commit SHA]
         [--manifest RAW.json --local-id ID]
-    python3 infra/ecr_check.py scan FINDINGS.json [--accepted .trivyignore.yaml]
+    python3 infra/ecr_check.py scan FINDINGS.json [--accepted ACCEPTED.json]
 
 `image` reads `aws ecr describe-images` of one digest:
 - exactly one `git-<sha>-r<run_id>-a<attempt>` tag: it says which commit the image was built
   from, and a rollback takes its `AgentCommit` from the `git-<sha>-` prefix. Each attempt
   has its own tag, so a re-run never moves one;
 - a single-platform manifest, which Lambda needs (not an index);
-- with `--manifest` (`docker buildx imagetools inspect --raw`) and `--local-id` (the local
-  image's id), that ECR has the image that was smoke-tested and scanned: its config, or with
+- with `--manifest` (`aws ecr batch-get-image`'s `imageManifest`) and `--local-id` (the
+  local image's id), that ECR has the image that was smoke-tested and scanned: its config, or with
   the containerd image store its manifest, is that id.
 Prints `commit=` and `digest=` lines for `$GITHUB_OUTPUT`.
 
+`accepted` turns `.trivyignore.yaml` into the JSON list of the ids not expired today. The CD
+runs it before it has AWS credentials: it is the only part that needs a downloaded package
+(pyyaml), and no downloaded code runs once the credentials are there (ADR 0005).
+
 `scan` reads `aws ecr describe-image-scan-findings` (ECR's basic scan on push). It fails on
 any HIGH or CRITICAL finding, fixed or not: the basic scan does not say whether there is a
-fix, so the Trivy rule (with a fix only) cannot apply. A finding accepted in
-`.trivyignore.yaml`, and not expired, passes. Prints a Markdown summary.
+fix, so the Trivy rule (with a fix only) cannot apply. A finding in the `accepted` list
+passes. Prints a Markdown summary. `image` and `scan` need nothing but the standard library.
 
 Exits 0 when the check passes, 1 when not, with the reason on stderr.
 """
@@ -71,7 +76,7 @@ def image(described: dict, commit: str | None = None, manifest: dict | None = No
 
 
 def accepted_ids(path: Path, today: dt.date) -> set[str]:
-    import yaml  # only `scan` needs it; `image` runs on the runner's python, no packages
+    import yaml  # only `accepted` needs it; it runs before the AWS credentials
 
     entries = yaml.safe_load(path.read_text()).get("vulnerabilities") or []
     return {e["id"] for e in entries
@@ -116,7 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--local-id")
     b = sub.add_parser("scan")
     b.add_argument("findings", type=Path)
-    b.add_argument("--accepted", type=Path)
+    b.add_argument("--accepted", type=Path, help="the JSON list `accepted` wrote")
+    c = sub.add_parser("accepted")
+    c.add_argument("trivyignore", type=Path)
     args = ap.parse_args(argv)
     prefix = "::error::" if os.environ.get("GITHUB_ACTIONS") == "true" else ""
     try:
@@ -127,7 +134,10 @@ def main(argv: list[str] | None = None) -> int:
             for k, v in out.items():
                 print(f"{k}={v}")
             return 0
-        accepted = accepted_ids(args.accepted, dt.date.today()) if args.accepted else set()
+        if args.command == "accepted":
+            print(json.dumps(sorted(accepted_ids(args.trivyignore, dt.date.today()))))
+            return 0
+        accepted = set(json.loads(args.accepted.read_text())) if args.accepted else set()
         failing, summary = scan(json.loads(args.findings.read_text()), accepted)
         sys.stdout.write(summary)
         if failing:

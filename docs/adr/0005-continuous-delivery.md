@@ -160,6 +160,21 @@ credentials.
 - The first `plan` would have failed the same way, with nothing changed. The manual deploy
   too: `sam deploy --role-arn …/anp-agent-cfn-exec-manual` expands the same transform.
 
+### No downloaded code runs with AWS credentials
+
+In both jobs, once `configure-aws-credentials` has run, nothing runs but the runner's own
+tools (the AWS CLI, Docker, Python) and this repository's code; `tests/test_deploy.py`
+fails on an action, `uv`, `pip`, `curl` or `docker buildx` after that step.
+- The only downloaded package, pyyaml, reads `.trivyignore.yaml` before the credentials;
+  `infra/ecr_check.py accepted` writes the ids accepted that day to a JSON file, which the
+  ECR scan check reads with the standard library.
+- The manifest of the pushed image is read with `aws ecr batch-get-image`, not with buildx.
+- A compromised package can still reach what the job builds, but not the role.
+
+**The API key is masked before any use.** `infra/warm.sh` and `infra/ask-check.sh` write it
+to a header file (mode 600), never to the command line; in GitHub Actions they first send
+`::add-mask::`, so no log line can show it, even with `set -x` added later.
+
 ### After the deploy
 
 `deploy` checks the live digest and commit, runs `infra/warm.sh` (since PR #12 its 400
@@ -242,6 +257,14 @@ read-only CLI calls before the next (docs/cd-setup.md). That process caught a mi
 - "Re-run failed jobs" on a failed `plan` builds and pushes again, under a new tag and a new
   change set name (both carry the attempt).
 - A workflow change on `main` runs the deploy, as a code change does.
+
+**Known limits:**
+- **Plan B has never run.** Neither `sam deploy --role-arn …/anp-agent-cfn-exec-manual` nor
+  `aws cloudformation delete-stack --role-arn …/anp-agent-cfn-exec-manual`: the role's
+  permissions were checked with the IAM Policy Simulator only. Its `UseTheSamTransform` is
+  the statement the validation change set proved, but for `cfn-exec`. The first structural change will
+  be the first run; if a permission is missing, CloudFormation rolls back and CloudTrail
+  names the call.
 
 **Left out:**
 - Image signing and SBOM attestations (see the alternatives).

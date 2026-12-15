@@ -10,7 +10,8 @@
 #   STACK=anp-agent AWS_REGION=us-east-1 infra/warm.sh
 #
 # The API key's value goes to a temporary header file (mode 600, removed on exit), never to
-# the terminal or the command line. It retries, for up to 3 minutes:
+# the terminal or the command line. In GitHub Actions it is masked first, so a log line can
+# never show it. It retries, for up to 3 minutes:
 #   403  a new key takes about a minute to reach the usage plan;
 #   504  the first cold start of a new image can pass API Gateway's 29 s (ADR 0003);
 #   503  service_unavailable from the handler, 3 times at most: each request retries the
@@ -34,8 +35,11 @@ header=$(mktemp)
 body=$(mktemp)
 trap 'rm -f "$header" "$body"' EXIT
 chmod 600 "$header"
-printf 'x-api-key: %s\n' "$(aws apigateway get-api-key --region "$region" --api-key "$key_id" \
-  --include-value --query value --output text)" > "$header"
+key=$(aws apigateway get-api-key --region "$region" --api-key "$key_id" --include-value \
+  --query value --output text)
+if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::${key}"; fi
+printf 'x-api-key: %s\n' "${key}" > "$header"
+unset key
 
 # The handler's error code in a response body, or nothing.
 code_in() {
