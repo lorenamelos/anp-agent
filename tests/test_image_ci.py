@@ -14,8 +14,13 @@ from infra import scan_summary
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "infra" / "template.yaml"
 IMAGE_WORKFLOW = ROOT / ".github" / "workflows" / "image.yml"
-PINNED_WORKFLOWS = [IMAGE_WORKFLOW, ROOT / ".github" / "workflows" / "evals.yml",
-                    ROOT / ".github" / "workflows" / "ci.yml"]
+DEPLOY_WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yml"
+IMAGE_ACTION = ROOT / ".github" / "actions" / "image-check" / "action.yml"
+# contents: read for the whole workflow, nothing per job; deploy.yml grants per job
+# (tests/test_deploy.py)
+READ_ONLY_WORKFLOWS = [IMAGE_WORKFLOW, ROOT / ".github" / "workflows" / "evals.yml",
+                       ROOT / ".github" / "workflows" / "ci.yml"]
+PINNED = [*READ_ONLY_WORKFLOWS, DEPLOY_WORKFLOW, IMAGE_ACTION]
 TRIVYIGNORE = ROOT / ".trivyignore.yaml"
 MAX_EXCEPTION_DAYS = 90
 
@@ -38,6 +43,9 @@ def workflow(path: Path) -> dict:
 
 
 def steps(data: dict):
+    if "runs" in data:  # a composite action
+        yield from data["runs"]["steps"]
+        return
     for job in data["jobs"].values():
         yield from job.get("steps", [])
 
@@ -56,25 +64,38 @@ def test_sam_build_passes_no_build_arguments():
 
 
 def test_the_ci_build_is_the_deploy_build():
-    build = next(s for s in steps(workflow(IMAGE_WORKFLOW))
+    # one build, in the shared action, for CI and for the deploy
+    build = next(s for s in steps(yaml.safe_load(IMAGE_ACTION.read_text()))
                  if s.get("uses", "").startswith("docker/build-push-action@"))
     inputs = build["with"]
     assert inputs["context"] == "." and inputs["platforms"] == "linux/arm64"
     for changes_the_image in ("build-args", "target", "file", "build-contexts", "secrets"):
         assert changes_the_image not in inputs
-    assert workflow(IMAGE_WORKFLOW)["jobs"]["image"]["runs-on"] == "ubuntu-24.04-arm"
+    # one platform, no attestations: Lambda takes a single manifest, not an index
+    assert inputs["provenance"] is False and inputs["sbom"] is False
+    for path, job in ((IMAGE_WORKFLOW, "image"), (DEPLOY_WORKFLOW, "plan")):
+        data = workflow(path)
+        assert data["jobs"][job]["runs-on"] == "ubuntu-24.04-arm"
+        uses = [s.get("uses") for s in data["jobs"][job]["steps"]]
+        assert "./.github/actions/image-check" in uses, path.name
+        assert not any(u and u.startswith("docker/build-push-action@") for u in uses)
 
 
-@pytest.mark.parametrize("path", PINNED_WORKFLOWS, ids=lambda p: p.name)
+@pytest.mark.parametrize("path", PINNED, ids=lambda p: p.name)
 def test_workflow_rules(path):
-    data = workflow(path)
-    assert "pull_request_target" not in data["on"]
-    assert data["permissions"] == {"contents": "read"}
-    for job in data["jobs"].values():
-        assert "permissions" not in job
+    raw = yaml.safe_load(path.read_text())
+    data = workflow(path) if "jobs" in raw else raw  # a workflow, or the composite action
+    if path in READ_ONLY_WORKFLOWS:
+        assert data["permissions"] == {"contents": "read"}
+        for job in data["jobs"].values():
+            assert "permissions" not in job
+    if "on" in data:
+        assert "pull_request_target" not in data["on"]
     lines = path.read_text().splitlines()
     for line in lines:
         if m := re.search(r"uses:\s*(\S+)", line):
+            if m.group(1).startswith("./.github/actions/"):  # this repository, this commit
+                continue
             assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", m.group(1)), line
             assert re.search(r"#\s*v\d", line), f"no version comment: {line}"
     for step in steps(data):
@@ -85,6 +106,7 @@ def test_workflow_rules(path):
 
 def test_the_image_jobs_use_no_secret():
     assert "secrets." not in IMAGE_WORKFLOW.read_text()
+    assert "secrets." not in IMAGE_ACTION.read_text()
     assert "environment" not in workflow(IMAGE_WORKFLOW)["jobs"]["image"]
 
 

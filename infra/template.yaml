@@ -9,6 +9,14 @@ Parameters:
     Type: String
     Default: unknown
     Description: git rev-parse --short HEAD at deploy; written to every request log line.
+  ImageUri:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
+    Description: >-
+      The image by digest (REPOSITORY@sha256:...), set by the CD (docs/adr/0005). Unused by
+      `sam build && sam deploy`, which build and push the image and write the function's
+      ImageUri themselves.
   ApiKeyParameterName:
     Type: String
     Default: /anp-agent/anthropic-api-key
@@ -43,6 +51,7 @@ Resources:
       FunctionName: anp-agent-ask
       Description: anp-agent, POST /ask
       PackageType: Image
+      ImageUri: !Ref ImageUri
       Architectures:
         - arm64
       MemorySize: 1024

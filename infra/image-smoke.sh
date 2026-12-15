@@ -60,7 +60,7 @@ print(r["statusCode"], json.loads(r["body"])["error"]["code"])' "$response" 2>/d
 
 start=$(python3 -c 'import time; print(time.time())')
 expect "invalid JSON: 400 invalid_json" '{"body": "{", "isBase64Encoded": false}' 400 invalid_json
-first_s=$(python3 -c "import time; print(f'{time.time() - $start:.2f}')")
+first_s=$(python3 -c "import time; print(f'{time.time() - ${start}:.2f}')")
 expect "empty body: 400 empty_body" '{"body": "", "isBase64Encoded": false}' 400 empty_body
 long=$(printf 'a%.0s' $(seq 501))
 expect "501 characters: 413 question_too_long" \
@@ -108,7 +108,7 @@ docker run -d --name "$nokey" --platform linux/arm64 --read-only --tmpfs /tmp --
 start=$(python3 -c 'import time; print(time.time())')
 expect "no key: 503 service_unavailable to an invalid body" \
   '{"body": "{", "isBase64Encoded": false}' 503 service_unavailable "$nokey"
-nokey_s=$(python3 -c "import time; print(f'{time.time() - $start:.2f}')")
+nokey_s=$(python3 -c "import time; print(f'{time.time() - ${start}:.2f}')")
 if docker logs "$nokey" 2>&1 | grep -q "init failed: ConfigError: no Anthropic key"; then
   result "no key: \"init failed\" logged, answer in ${nokey_s} s" ok
 else

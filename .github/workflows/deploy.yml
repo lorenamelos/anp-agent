@@ -1,0 +1,323 @@
+# Continuous delivery with approval (docs/adr/0005-continuous-delivery.md).
+# After a merge to main that touches the image or the stack:
+#   plan    (Environment production-plan, role anp-agent-cd-plan) builds the image, smoke-tests
+#           and scans it (.github/actions/image-check, as in CI), pushes it, checks it in ECR,
+#           and creates a change set that infra/changeset_check.py allows or deletes. It can
+#           never execute one.
+#   deploy  (Environment production, role anp-agent-cd-deploy) waits for the maintainer's
+#           approval, executes that change set, checks the live digest, warms the function
+#           (infra/warm.sh) and asks one real question (infra/ask-check.sh, about US$ 0.0007).
+# Rollback: run it by hand with the digest of an image the CD pushed; no build.
+# AWS credentials come from OIDC only; the roles are in infra/iam/ (docs/cd-setup.md). Both
+# Environments accept main only. Never pull_request_target.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - "src/**"
+      - "vendor/**"
+      - .gitmodules
+      - uv.lock
+      - pyproject.toml
+      - .trivyignore.yaml
+      - infra/template.yaml
+      - infra/image-smoke.sh
+      - infra/scan_summary.py
+      - infra/ecr_check.py
+      - infra/changeset_check.py
+      - infra/warm.sh
+      - infra/ask-check.sh
+      - ".github/actions/image-check/**"
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: >-
+          Rollback: the sha256:... of an image the CD pushed, deployed again without a build.
+          Empty: build and deploy main.
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+# One run at a time, never cancelled: a plan and a deploy of different runs never interleave,
+# so no change set is planned against a stack that changes before it is executed.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  STACK: anp-agent
+  FUNCTION: anp-agent-ask
+  LOG_GROUP: /aws/lambda/anp-agent-ask
+  IMAGE: anp-agent:cd
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04-arm  # native arm64, as on Lambda (and image.yml)
+    environment: production-plan
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write  # OIDC: anp-agent-cd-plan
+    outputs:
+      change-set: ${{ steps.change-set.outputs.id }}
+      image: ${{ steps.image.outputs.uri }}
+      commit: ${{ steps.image.outputs.commit }}
+      rollback-digest: ${{ steps.live.outputs.rollback-digest }}
+      verdict: ${{ steps.check.outputs.verdict }}
+    env:
+      ROLLBACK_DIGEST: ${{ inputs.digest }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      CFN_EXEC_ROLE_ARN: ${{ vars.CFN_EXEC_ROLE_ARN }}
+    steps:
+      - name: What this run deploys
+        run: |
+          set -euo pipefail
+          if [ -z "${ROLLBACK_DIGEST}" ]; then
+            echo "Build and deploy \`${GITHUB_SHA:0:7}\` (${GITHUB_EVENT_NAME})." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${ROLLBACK_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Rollback to \`${ROLLBACK_DIGEST:0:19}…\`: no build; the commit comes from the image's git-* tag." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::digest: sha256: and 64 lowercase hex characters, or empty"
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          submodules: ${{ !inputs.digest }}  # vendor/anp-mcp goes into the image
+          persist-credentials: false
+      - uses: ./.github/actions/image-check  # the same build, smoke test and scan as CI
+        if: ${{ !inputs.digest }}
+        with:
+          image: ${{ env.IMAGE }}
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+        if: ${{ !inputs.digest }}
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: plan-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Push the checked image
+        id: push
+        if: ${{ !inputs.digest }}
+        run: |
+          set -euo pipefail
+          # one tag per attempt, so "Re-run failed jobs" builds and pushes under a new one
+          tag="git-${GITHUB_SHA}-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}"
+          # The repository is MUTABLE: a tag is never moved.
+          if err=$(aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
+              --image-ids imageTag="${tag}" 2>&1 >/dev/null); then
+            echo "::error::tag ${tag} is already in ECR: a tag is never moved"
+            exit 1
+          elif ! grep -q ImageNotFoundException <<< "${err}"; then
+            echo "${err}"
+            exit 1
+          fi
+          aws ecr get-login-password \
+            | docker login --username AWS --password-stdin "${ECR_REPOSITORY%%/*}"
+          docker tag "${IMAGE}" "${ECR_REPOSITORY}:${tag}"
+          docker push "${ECR_REPOSITORY}:${tag}"
+          digest=$(aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
+            --image-ids imageTag="${tag}" --query 'imageDetails[0].imageDigest' --output text)
+          docker buildx imagetools inspect --raw "${ECR_REPOSITORY}@${digest}" > manifest.json
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          echo "local-id=$(docker image inspect --format '{{.Id}}' "${IMAGE}")" >> "$GITHUB_OUTPUT"
+      - name: Check the image in ECR
+        id: image
+        env:
+          DIGEST: ${{ steps.push.outputs.digest || inputs.digest }}
+          LOCAL_ID: ${{ steps.push.outputs.local-id }}
+        run: |
+          set -euo pipefail
+          aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
+            --image-ids imageDigest="${DIGEST}" > described.json
+          if [ -n "${LOCAL_ID}" ]; then
+            # one git-* tag, of this commit; one platform; the image that was checked
+            python3 infra/ecr_check.py image described.json --commit "${GITHUB_SHA}" \
+              --manifest manifest.json --local-id "${LOCAL_ID}" >> "$GITHUB_OUTPUT"
+          else
+            python3 infra/ecr_check.py image described.json >> "$GITHUB_OUTPUT"
+          fi
+          echo "uri=${ECR_REPOSITORY}@${DIGEST}" >> "$GITHUB_OUTPUT"
+      - name: ECR scan on push
+        if: ${{ !inputs.digest }}
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # a failed scan ends the waiter; ecr_check.py reports its status
+          aws ecr wait image-scan-complete --repository-name "${ECR_REPOSITORY#*/}" \
+            --image-id imageDigest="${DIGEST}" || true
+          aws ecr describe-image-scan-findings --repository-name "${ECR_REPOSITORY#*/}" \
+            --image-id imageDigest="${DIGEST}" > findings.json
+          uv run --no-project --with pyyaml==6.0.4 python infra/ecr_check.py scan \
+            findings.json --accepted .trivyignore.yaml >> "$GITHUB_STEP_SUMMARY"
+      - name: Live image
+        id: live
+        run: |
+          set -euo pipefail
+          read -r uri commit < <(aws lambda get-function --function-name "${FUNCTION}" \
+            --query '[Code.ResolvedImageUri, Configuration.Environment.Variables.ANP_AGENT_COMMIT]' \
+            --output text)
+          {
+            echo "### Live before this run"
+            echo
+            echo "Commit \`${commit}\`, image \`${uri##*/}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          # a rollback target only if the CD pushed it (one git-* tag) and ECR still has it
+          if aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
+              --image-ids imageDigest="${uri#*@}" > live.json \
+              && python3 infra/ecr_check.py image live.json > /dev/null; then
+            echo "rollback-digest=${uri#*@}" >> "$GITHUB_OUTPUT"
+          else
+            echo "It is not an image the CD pushed (one git-* tag), or ECR no longer has it: going back to it is plan B (README)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Create the change set
+        id: change-set
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+          COMMIT: ${{ steps.image.outputs.commit }}
+        run: |
+          set -euo pipefail
+          # The template as committed; parameters not named here take its defaults. The role
+          # is always named: CloudFormation keeps the last one on the stack (ADR 0005).
+          id=$(aws cloudformation create-change-set --stack-name "${STACK}" \
+            --change-set-name "cd-${COMMIT:0:7}-r${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" \
+            --change-set-type UPDATE \
+            --template-body file://infra/template.yaml --capabilities CAPABILITY_IAM \
+            --role-arn "${CFN_EXEC_ROLE_ARN}" \
+            --parameters "ParameterKey=ImageUri,ParameterValue=${IMAGE_URI}" \
+              "ParameterKey=AgentCommit,ParameterValue=${COMMIT:0:7}" \
+            --tags Key=project,Value=anp-agent \
+            --description "CD: ${COMMIT:0:7}, run ${GITHUB_RUN_ID}, attempt ${GITHUB_RUN_ATTEMPT}" \
+            --query Id --output text)
+          echo "id=${id}" >> "$GITHUB_OUTPUT"
+          # a FAILED change set ends the waiter; the check below reads its reason
+          aws cloudformation wait change-set-create-complete --change-set-name "${id}" || true
+      - name: Check the change set
+        id: check
+        env:
+          CHANGE_SET: ${{ steps.change-set.outputs.id }}
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+          COMMIT: ${{ steps.image.outputs.commit }}
+        run: |
+          set -euo pipefail
+          aws cloudformation describe-change-set --change-set-name "${CHANGE_SET}" \
+            --include-property-values > change-set.values.json
+          aws cloudformation describe-change-set --change-set-name "${CHANGE_SET}" > change-set.json
+          if python3 infra/changeset_check.py change-set.values.json change-set.json \
+              --image-uri "${IMAGE_URI}" --agent-commit "${COMMIT:0:7}" >> "$GITHUB_STEP_SUMMARY"; then
+            echo "Approve the \`deploy\` job in the production Environment to execute it." >> "$GITHUB_STEP_SUMMARY"
+            echo "verdict=allowed" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          aws cloudformation delete-change-set --change-set-name "${CHANGE_SET}"
+          echo "The change set was deleted: there is nothing to approve." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Log out of ECR
+        if: always()
+        run: docker logout "${ECR_REPOSITORY%%/*}" || true
+
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.verdict == 'allowed'  # success() is implied as well
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write  # OIDC: anp-agent-cd-deploy
+    env:
+      CHANGE_SET: ${{ needs.plan.outputs.change-set }}
+      IMAGE_URI: ${{ needs.plan.outputs.image }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      PREVIOUS_DIGEST: ${{ needs.plan.outputs.rollback-digest }}  # live before, if CD-pushed
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: deploy-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Check the change set again
+        run: |
+          set -euo pipefail
+          # the planned change set, still executable, still only the image and the commit
+          aws cloudformation describe-change-set --change-set-name "${CHANGE_SET}" \
+            --include-property-values > change-set.values.json
+          aws cloudformation describe-change-set --change-set-name "${CHANGE_SET}" > change-set.json
+          python3 infra/changeset_check.py change-set.values.json change-set.json \
+            --image-uri "${IMAGE_URI}" --agent-commit "${COMMIT:0:7}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Execute the change set
+        id: execute
+        run: |
+          set -euo pipefail
+          echo "started-ms=$(( $(date +%s) * 1000 ))" >> "$GITHUB_OUTPUT"
+          aws cloudformation execute-change-set --change-set-name "${CHANGE_SET}"
+          if ! aws cloudformation wait stack-update-complete --stack-name "${STACK}"; then
+            aws cloudformation describe-stack-events --stack-name "${STACK}" --max-items 25 \
+              --query 'StackEvents[].[Timestamp, LogicalResourceId, ResourceStatus, ResourceStatusReason]' \
+              --output text
+            echo "::error::the stack update did not complete (CloudFormation rolls it back): see the events above"
+            exit 1
+          fi
+      - name: Check the live function
+        run: |
+          set -euo pipefail
+          read -r uri commit < <(aws lambda get-function --function-name "${FUNCTION}" \
+            --query '[Code.ResolvedImageUri, Configuration.Environment.Variables.ANP_AGENT_COMMIT]' \
+            --output text)
+          {
+            echo "### Live after the deploy"
+            echo
+            echo "Commit \`${commit}\`, image \`${uri##*/}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${uri#*@}" != "${IMAGE_URI#*@}" ] || [ "${commit}" != "${COMMIT:0:7}" ]; then
+            echo "::error::live ${commit} ${uri##*/}, planned ${COMMIT:0:7} ${IMAGE_URI##*/}"
+            exit 1
+          fi
+      - name: Warm up (proves the init)
+        run: |
+          set +e
+          set -uo pipefail
+          infra/warm.sh 2>&1 | tee warm.log
+          rc=${PIPESTATUS[0]}
+          { echo "### Warm-up"; echo; echo '```'; cat warm.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${rc}"
+      - name: Real question (about US$ 0.0007)
+        run: EXPECTED_COMMIT="${COMMIT:0:7}" infra/ask-check.sh
+      - name: Init time
+        if: always() && steps.execute.outcome == 'success'
+        env:
+          STARTED_MS: ${{ steps.execute.outputs.started-ms }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Init"
+            echo
+            echo '```'
+            aws logs filter-log-events --log-group-name "${LOG_GROUP}" --start-time "${STARTED_MS}" \
+              --filter-pattern '?INIT_REPORT ?"Init Duration"' --query 'events[].message' \
+              --output json | jq -r '.[]'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: If something failed after the stack changed
+        if: failure() && steps.execute.outcome == 'success'
+        run: |
+          {
+            echo "### The stack now runs \`${COMMIT:0:7}\`"
+            echo
+            if [ -n "${PREVIOUS_DIGEST}" ]; then
+              echo "To go back to the image that was live: \`gh workflow run deploy.yml -f digest=${PREVIOUS_DIGEST}\` (a plan and an approval, no build)."
+            else
+              echo "The image that was live has no git-* tag: going back to it is plan B (README)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,100 @@
+{
+ "Changes": [
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskApi",
+    "PhysicalResourceId": "a1b2c3d4e5",
+    "ResourceType": "AWS::ApiGateway::RestApi",
+    "Replacement": "False",
+    "Scope": [
+     "Properties"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Body",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "ResourceAttribute",
+      "CausingEntity": "AskFunction.Arn"
+     }
+    ]
+   }
+  },
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskFunction",
+    "PhysicalResourceId": "anp-agent-ask",
+    "ResourceType": "AWS::Lambda::Function",
+    "Replacement": "False",
+    "Scope": [
+     "Properties"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Code",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "ParameterReference",
+      "CausingEntity": "AgentCommit"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "DirectModification"
+     }
+    ]
+   }
+  }
+ ],
+ "ChangeSetName": "samcli-deploy1796927283",
+ "ChangeSetId": "arn:aws:cloudformation:us-east-1:123456789012:changeSet/samcli-deploy1796927283/00000000-0000-4000-8000-000000000001",
+ "StackId": "arn:aws:cloudformation:us-east-1:123456789012:stack/anp-agent/00000000-0000-4000-8000-000000000002",
+ "StackName": "anp-agent",
+ "Parameters": [
+  {
+   "ParameterKey": "AgentCommit",
+   "ParameterValue": "687af54"
+  },
+  {
+   "ParameterKey": "ApiKeyParameterName",
+   "ParameterValue": "/anp-agent/anthropic-api-key"
+  },
+  {
+   "ParameterKey": "DailyQuota",
+   "ParameterValue": "100"
+  },
+  {
+   "ParameterKey": "ReservedConcurrency",
+   "ParameterValue": "3"
+  }
+ ],
+ "CreationTime": "2026-12-10T18:28:03.720000+00:00",
+ "ExecutionStatus": "AVAILABLE",
+ "Status": "CREATE_COMPLETE",
+ "Capabilities": [
+  "CAPABILITY_IAM"
+ ]
+}

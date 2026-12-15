@@ -1,0 +1,89 @@
+{
+ "Changes": [
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskFunction",
+    "PhysicalResourceId": "anp-agent-ask",
+    "ResourceType": "AWS::Lambda::Function",
+    "Replacement": "False",
+    "Scope": [
+     "Properties"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Code",
+       "RequiresRecreation": "Never",
+       "Path": "/Properties/Code/ImageUri",
+       "BeforeValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent:askfunction-0d61f019b9cb-latest",
+       "AfterValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent:askfunction-bfdeec4dff4e-latest",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never",
+       "Path": "/Properties/Environment/Variables/ANP_AGENT_COMMIT",
+       "BeforeValue": "ecf72aa",
+       "AfterValue": "687af54",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never",
+       "Path": "/Properties/Environment/Variables/ANP_AGENT_COMMIT",
+       "BeforeValue": "ecf72aa",
+       "AfterValue": "687af54",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "ParameterReference",
+      "CausingEntity": "AgentCommit"
+     }
+    ],
+    "BeforeContext": "{\"Properties\":{\"Role\":\"arn:aws:iam::123456789012:role/anp-agent-AskFunctionRole-AbCdEfGhIjKl\",\"MemorySize\":\"1024\",\"FunctionName\":\"anp-agent-ask\",\"Description\":\"anp-agent, POST /ask\",\"Timeout\":\"28\",\"PackageType\":\"Image\",\"LoggingConfig\":{\"LogFormat\":\"Text\",\"LogGroup\":\"/aws/lambda/anp-agent-ask\"},\"Environment\":{\"Variables\":{\"ANP_AGENT_API_KEY_PARAMETER\":\"/anp-agent/anthropic-api-key\",\"ANP_AGENT_COMMIT\":\"ecf72aa\",\"ANP_AGENT_QUESTION_TIMEOUT_S\":\"25\"}},\"ReservedConcurrentExecutions\":\"3\",\"Code\":{\"ImageUri\":\"123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent:askfunction-0d61f019b9cb-latest\"},\"Tags\":[{\"Value\":\"SAM\",\"Key\":\"lambda:createdBy\"},{\"Value\":\"anp-agent\",\"Key\":\"project\"}],\"Architectures\":[\"arm64\"]},\"Metadata\":{\"Dockerfile\":\"Dockerfile\",\"DockerTag\":\"latest\",\"DockerContext\":\"/Users/example/code/anp-agent\",\"SamResourceId\":\"AskFunction\"}}",
+    "AfterContext": "{\"Properties\":{\"Role\":\"arn:aws:iam::123456789012:role/anp-agent-AskFunctionRole-AbCdEfGhIjKl\",\"MemorySize\":\"1024\",\"FunctionName\":\"anp-agent-ask\",\"Description\":\"anp-agent, POST /ask\",\"Timeout\":\"28\",\"PackageType\":\"Image\",\"LoggingConfig\":{\"LogFormat\":\"Text\",\"LogGroup\":\"/aws/lambda/anp-agent-ask\"},\"Environment\":{\"Variables\":{\"ANP_AGENT_API_KEY_PARAMETER\":\"/anp-agent/anthropic-api-key\",\"ANP_AGENT_COMMIT\":\"687af54\",\"ANP_AGENT_QUESTION_TIMEOUT_S\":\"25\"}},\"ReservedConcurrentExecutions\":\"3\",\"Code\":{\"ImageUri\":\"123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent:askfunction-bfdeec4dff4e-latest\"},\"Tags\":[{\"Value\":\"SAM\",\"Key\":\"lambda:createdBy\"},{\"Value\":\"anp-agent\",\"Key\":\"project\"}],\"Architectures\":[\"arm64\"]},\"Metadata\":{\"Dockerfile\":\"Dockerfile\",\"DockerTag\":\"latest\",\"DockerContext\":\"/Users/example/code/anp-agent\",\"SamResourceId\":\"AskFunction\"}}"
+   }
+  }
+ ],
+ "ChangeSetName": "samcli-deploy1796927283",
+ "ChangeSetId": "arn:aws:cloudformation:us-east-1:123456789012:changeSet/samcli-deploy1796927283/00000000-0000-4000-8000-000000000001",
+ "StackId": "arn:aws:cloudformation:us-east-1:123456789012:stack/anp-agent/00000000-0000-4000-8000-000000000002",
+ "StackName": "anp-agent",
+ "Parameters": [
+  {
+   "ParameterKey": "AgentCommit",
+   "ParameterValue": "687af54"
+  },
+  {
+   "ParameterKey": "ApiKeyParameterName",
+   "ParameterValue": "/anp-agent/anthropic-api-key"
+  },
+  {
+   "ParameterKey": "DailyQuota",
+   "ParameterValue": "100"
+  },
+  {
+   "ParameterKey": "ReservedConcurrency",
+   "ParameterValue": "3"
+  }
+ ],
+ "CreationTime": "2026-12-10T18:28:03.720000+00:00",
+ "ExecutionStatus": "AVAILABLE",
+ "Status": "CREATE_COMPLETE",
+ "Capabilities": [
+  "CAPABILITY_IAM"
+ ]
+}

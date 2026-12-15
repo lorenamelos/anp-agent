@@ -1,0 +1,176 @@
+{
+ "Changes": [
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskApi",
+    "PhysicalResourceId": "a1b2c3d4e5",
+    "ResourceType": "AWS::ApiGateway::RestApi",
+    "Replacement": "False",
+    "Scope": [
+     "Metadata",
+     "Properties"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Metadata",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Body",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "ResourceAttribute",
+      "CausingEntity": "AskFunction.Arn"
+     }
+    ]
+   }
+  },
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskFunction",
+    "PhysicalResourceId": "anp-agent-ask",
+    "ResourceType": "AWS::Lambda::Function",
+    "Replacement": "False",
+    "Scope": [
+     "Metadata",
+     "Properties"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Metadata",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Code",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "ParameterReference",
+      "CausingEntity": "AgentCommit"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Code",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "ParameterReference",
+      "CausingEntity": "ImageUri"
+     }
+    ]
+   }
+  },
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskLogGroup",
+    "PhysicalResourceId": "/aws/lambda/anp-agent-ask",
+    "ResourceType": "AWS::Logs::LogGroup",
+    "Replacement": "False",
+    "Scope": [
+     "Metadata"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Metadata",
+       "RequiresRecreation": "Never"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     }
+    ]
+   }
+  }
+ ],
+ "ChangeSetName": "cd-validation",
+ "ChangeSetId": "arn:aws:cloudformation:us-east-1:123456789012:changeSet/cd-validation/00000000-0000-4000-8000-000000000004",
+ "StackId": "arn:aws:cloudformation:us-east-1:123456789012:stack/anp-agent/00000000-0000-4000-8000-000000000002",
+ "StackName": "anp-agent",
+ "Description": "CD validation: the live image, AgentCommit only; never executed",
+ "Parameters": [
+  {
+   "ParameterKey": "ReservedConcurrency",
+   "ParameterValue": "3"
+  },
+  {
+   "ParameterKey": "AgentCommit",
+   "ParameterValue": "cdcheck"
+  },
+  {
+   "ParameterKey": "ImageUri",
+   "ParameterValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent@sha256:bfdeec4dff4e2bebec5e62ffd1c80d7e4c106a13ff881ac259f521544b932a23"
+  },
+  {
+   "ParameterKey": "DailyQuota",
+   "ParameterValue": "100"
+  },
+  {
+   "ParameterKey": "ApiKeyParameterName",
+   "ParameterValue": "/anp-agent/anthropic-api-key"
+  }
+ ],
+ "CreationTime": "2026-12-15T00:10:07.077000+00:00",
+ "ExecutionStatus": "AVAILABLE",
+ "Status": "CREATE_COMPLETE",
+ "StatusReason": null,
+ "NotificationARNs": [],
+ "RollbackConfiguration": {},
+ "Capabilities": [
+  "CAPABILITY_IAM"
+ ],
+ "Tags": [
+  {
+   "Key": "project",
+   "Value": "anp-agent"
+  }
+ ],
+ "ParentChangeSetId": null,
+ "IncludeNestedStacks": false,
+ "RootChangeSetId": null,
+ "OnStackFailure": null,
+ "ImportExistingResources": null,
+ "StackDriftStatus": null,
+ "DeploymentMode": null,
+ "DeploymentConfig": {
+  "Mode": "STANDARD",
+  "DisableRollback": false
+ }
+}

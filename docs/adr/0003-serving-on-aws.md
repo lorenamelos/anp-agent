@@ -50,8 +50,8 @@ case 8.7–18.7 s), max 23.8 s, n = 105 answers. No answer was over 25 s.
     an empty one, the init fails with a clear message (ADR 0004).
   - The anp-mcp subprocess gets no `AWS_*` variables.
 - **Two stacks.**
-  - `anp-agent-ecr` (`infra/ecr.yaml`): the image repository. It keeps the 3 newest images
-    and empties itself on delete.
+  - `anp-agent-ecr` (`infra/ecr.yaml`): the image repository. It keeps the 10 newest images
+    (3 until 2026-12-14; ADR 0005) and empties itself on delete.
   - `anp-agent` (`infra/template.yaml`): the rest.
 
   The function needs an image in the repository before it can be created.
