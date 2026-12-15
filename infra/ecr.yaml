@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   anp-agent: the ECR repository for the Lambda image. A stack of its own, deployed before
   infra/template.yaml, because the function needs an image in the repository when it is
-  created. Keeps the 10 newest images; deleting the stack deletes the images too.
+  created. Keeps the 10 newest images; deleting the stack deletes the images too. Lets the
+  Lambda service read the images (docs/adr/0005, the incident of 2026-12-14).
 
 Resources:
   Repository:
@@ -12,6 +13,25 @@ Resources:
       ImageScanningConfiguration:
         ScanOnPush: true
       EmptyOnDelete: true
+      # The statement Lambda wrote itself when the function was created (2026-12-04),
+      # unchanged. Undeclared, it was deleted by the next update of this stack, and the
+      # function could no longer read its image.
+      RepositoryPolicyText:
+        Version: "2008-10-17"
+        Statement:
+          - Sid: LambdaECRImageRetrievalPolicy
+            Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action:
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+              - ecr:SetRepositoryPolicy
+              - ecr:DeleteRepositoryPolicy
+              - ecr:GetRepositoryPolicy
+            Condition:
+              StringLike:
+                aws:sourceArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
       LifecyclePolicy:
         LifecyclePolicyText: |
           {

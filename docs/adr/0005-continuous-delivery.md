@@ -213,6 +213,51 @@ read-only CLI calls before the next (docs/cd-setup.md). That process caught a mi
   detection on the stack came back `IN_SYNC`.
 - The setup now says to check the role's name in the page title before adding a policy.
 
+### The incident of 2026-12-14–15: production down after an update of the ECR stack
+
+- **2026-12-04 22:42:46 UTC.** When the function was created, Lambda wrote a policy on the
+  ECR repository (`LambdaECRImageRetrievalPolicy`: the Lambda service may read the image;
+  `SetRepositoryPolicy` invoked by `lambda.amazonaws.com`). `infra/ecr.yaml` never declared
+  it.
+- **2026-12-14 01:03:31 UTC.** The change set that took the lifecycle from 3 to 10 images
+  (docs/cd-setup.md, step 6) updated the `Repository`, and CloudFormation deleted that
+  policy (`DeleteRepositoryPolicy`, in the same second as `PutLifecyclePolicy`). The change
+  set showed only `LifecyclePolicyText`. The check of the step read the lifecycle, the
+  template and the images, not the repository policy.
+- **Then.** The function, idle since 2026-12-10, went `Inactive` with `ImageAccessDenied`:
+  Lambda could not read its image to bring it back. When is not known; the last image pull
+  that worked was on 2026-12-13 at 18:32 UTC. From then on API Gateway answered 500 to every
+  request, with no line in the function's log and no Anthropic call.
+- **Found on 2026-12-15** by the first run of `infra/ask-check.sh`, against production,
+  before the merge of the CD. The first CD deploy would have failed too: per AWS's
+  documentation, Lambda puts the statement back only for a caller with
+  `ecr:GetRepositoryPolicy` and `ecr:SetRepositoryPolicy`, and `cfn-exec` has neither.
+- **Recovery, on 2026-12-15 (UTC); every write by the maintainer:**
+  - 19:11:39 and 19:15:39: `SetRepositoryPolicy` with the exact policy of 2026-12-04, taken
+    from CloudTrail (the second one repeated the first);
+  - 19:15:57 and 19:30:13: two requests through the API. Neither brought the function back:
+    with `ImageAccessDenied`, an invocation does not reactivate it;
+  - 19:30:55: `update-function-code` with the same image URI the stack records (no drift).
+    `Active` at 19:31:12;
+  - `infra/warm.sh` (504 on the first cold start, then 400), and at 19:32:56 the real
+    question: 200, `answered`, `agent_commit` `687af54`, US$ 0.0007.
+- **Who did what.** CloudTrail shows the same identity (`lorena-admin`) for every call. The
+  `sid` in the user agent separated the terminals: `2bfb78a7ef20` on the calls from the
+  maintainer's own terminal (19:11:39, and `warm.sh` at 19:15:04), `c132aa38fcdd` on the
+  calls run through Claude Code. It did not separate the maintainer from the assistant: the
+  maintainer's commands and the assistant's reads in Claude Code both carry `c132aa38fcdd`.
+  What the `sid` stands for is not asserted here. Which writes were the maintainer's was
+  settled by the shell history of the other terminal and by the conversation; the
+  assistant ran no write.
+- **The lesson.** An update of CloudFormation can delete configuration the template does
+  not declare, and the change set does not show it. After any change of infrastructure, ask
+  the real question.
+- **Since then:** `infra/ecr.yaml` declares the policy (`RepositoryPolicyText`, identical to
+  the original), so that no update of the stack deletes it again; it reaches the stack
+  through a change set read before it runs, as every change of `anp-agent-ecr`. The check
+  of step 6 reads the repository policy and the function's state, and asks the real
+  question (docs/cd-setup.md).
+
 ### Cost and time
 
 - **Actions:** free (public repository, standard runners, ARM included).
@@ -262,9 +307,9 @@ read-only CLI calls before the next (docs/cd-setup.md). That process caught a mi
 - **Plan B has never run.** Neither `sam deploy --role-arn …/anp-agent-cfn-exec-manual` nor
   `aws cloudformation delete-stack --role-arn …/anp-agent-cfn-exec-manual`: the role's
   permissions were checked with the IAM Policy Simulator only. Its `UseTheSamTransform` is
-  the statement the validation change set proved, but for `cfn-exec`. The first structural change will
-  be the first run; if a permission is missing, CloudFormation rolls back and CloudTrail
-  names the call.
+  the statement the validation change set proved, but for `cfn-exec`. The first structural
+  change will be the first run; if a permission is missing, CloudFormation rolls back and
+  CloudTrail names the call.
 
 **Left out:**
 - Image signing and SBOM attestations (see the alternatives).

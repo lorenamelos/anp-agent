@@ -233,12 +233,23 @@ Expected: one change, Modify `Repository`, `Replacement` False, only
 `/Properties/LifecyclePolicy/LifecyclePolicyText`. Anything else: `delete-change-set`. Then
 `execute-change-set` and `wait stack-update-complete`.
 
+**What this change set did not show (2026-12-14).** The repository had a policy that the
+template did not declare: Lambda wrote it when the function was created, so that the Lambda
+service can read the image. The update deleted it, and the change set listed only the
+lifecycle. The function, idle, then went `Inactive` with `ImageAccessDenied`, and the API
+answered 500 until 2026-12-15 (ADR 0005, the incident of 2026-12-14–15). The template now
+declares the policy (`RepositoryPolicyText`). The rule since then: **after any change of
+infrastructure, read what the template does not declare, and ask the real question**
+(`infra/ask-check.sh`).
+
 | Check | On the screen | With the CLI |
 |---|---|---|
 | The stack | CloudFormation: `UPDATE_COMPLETE`, events only for `Repository` and the stack | `aws cloudformation describe-stacks --stack-name anp-agent-ecr`; `describe-stack-events` |
 | The rule | ECR → `anp-agent` → Lifecycle policy: rule 2, "Keep the 10 newest images" | `aws ecr get-lifecycle-policy --repository-name anp-agent`: `countNumber` 10 |
 | The template is the file | | `aws cloudformation get-template --stack-name anp-agent-ecr --query TemplateBody --output json \| jq -j . \| diff - infra/ecr.yaml` prints nothing (`jq -j`: `--output text` adds a newline) |
 | The images | The same images as before | `aws ecr describe-images --repository-name anp-agent` |
+| The repository policy | ECR → `anp-agent` → Permissions: `LambdaECRImageRetrievalPolicy` | `aws ecr get-repository-policy --repository-name anp-agent`: that statement, `lambda.amazonaws.com`, `aws:sourceArn` `…:function:*` |
+| The function still reads its image | | `aws lambda get-function --function-name anp-agent-ask --query Configuration.State`: `Active`; then `infra/warm.sh` and `EXPECTED_COMMIT=<live commit> infra/ask-check.sh` |
 
 ## Step 7: `anp-agent-cfn-exec-manual`
 

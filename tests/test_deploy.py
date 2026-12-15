@@ -123,7 +123,7 @@ def test_the_api_key_is_masked_before_any_use(script):
     lines = (ROOT / "infra" / script).read_text().splitlines()
     fetch = next(i for i, line in enumerate(lines)
                  if line.startswith("key=$(aws apigateway get-api-key"))
-    uses = [i for i, line in enumerate(lines) if "${key}" in line]
+    uses = [i for i, line in enumerate(lines) if re.search(r"\$\{?key\b", line)]
     assert uses and uses[0] > fetch
     # the mask comes first; the only other use writes the header file; then the key is gone
     assert [lines[i] for i in uses] == [
@@ -131,6 +131,16 @@ def test_the_api_key_is_masked_before_any_use(script):
         lines[uses[1]]]
     assert lines[uses[1]].startswith("printf 'x-api-key: %s\\n' \"${key}\" > ")
     assert lines[uses[1] + 1] == "unset key"
+
+
+def test_log_reads_join_the_pages_before_the_query():
+    # with --output text the CLI applies --query to each page: an empty page adds "None"
+    # (2026-12-15, the first real run of ask-check.sh)
+    for path in [*(ROOT / "infra").glob("*.sh"), DEPLOY]:
+        text = path.read_text()
+        for call in re.finditer("filter-log-events", text):
+            output = re.search(r"--output (\w+)", text[call.end():])
+            assert output and output.group(1) == "json", f"{path.name}: {output}"
 
 
 def test_deploy_runs_only_after_an_allowed_change_set():
@@ -388,6 +398,16 @@ def test_ecr_keeps_the_10_newest_images():
     keep = next(r for r in policy["rules"] if r["selection"]["countType"] == "imageCountMoreThan")
     assert keep["selection"]["countNumber"] == 10
     assert "Keep the 10 newest images" in text and "Keeps the 10 newest images" in text
+
+
+def test_ecr_lets_lambda_read_the_images():
+    # undeclared, the policy was deleted by an update of the stack (ADR 0005, 2026-12-14)
+    repository = yaml.load(ECR_TEMPLATE.read_text(), Loader=RefLoader)["Resources"]["Repository"]
+    (statement,) = repository["Properties"]["RepositoryPolicyText"]["Statement"]
+    assert statement["Sid"] == "LambdaECRImageRetrievalPolicy"
+    assert statement["Principal"] == {"Service": "lambda.amazonaws.com"}
+    assert {"ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"} <= set(statement["Action"])
+    assert "aws:sourceArn" in statement["Condition"]["StringLike"]
 
 
 def test_the_fixtures_carry_no_real_data():
