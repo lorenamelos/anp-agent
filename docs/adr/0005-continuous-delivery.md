@@ -249,14 +249,28 @@ read-only CLI calls before the next (docs/cd-setup.md). That process caught a mi
   What the `sid` stands for is not asserted here. Which writes were the maintainer's was
   settled by the shell history of the other terminal and by the conversation; the
   assistant ran no write.
-- **The lesson.** An update of CloudFormation can delete configuration the template does
-  not declare, and the change set does not show it. After any change of infrastructure, ask
-  the real question.
-- **Since then:** `infra/ecr.yaml` declares the policy (`RepositoryPolicyText`, identical to
-  the original), so that no update of the stack deletes it again; it reaches the stack
-  through a change set read before it runs, as every change of `anp-agent-ecr`. The check
-  of step 6 reads the repository policy and the function's state, and asks the real
-  question (docs/cd-setup.md).
+- **The lessons.**
+  - **CloudFormation protects only what the template declares.** A service of AWS can write
+    configuration on a resource the stack manages (here, Lambda wrote the repository
+    policy), and the next update of that resource deletes it.
+  - **A change set shows the differences of the template, not every call its execution
+    makes.** On 2026-12-14 the execution deleted a policy the change set did not list; on
+    2026-12-15 it wrote the scanning configuration and the lifecycle again, while the change
+    set listed only the policy.
+  - So, after any change of infrastructure: read in CloudTrail the writes on the resource,
+    and ask the real question.
+- **The fix:** `infra/ecr.yaml` declares the policy (`RepositoryPolicyText`, identical to
+  the original), so that no update of the stack deletes it again. The check of step 6 now
+  reads the repository policy and the function's state, and asks the real question
+  (docs/cd-setup.md).
+- **Applied on 2026-12-15** with the change set `ecr-repository-policy`, read before it ran:
+  one change, Modify `Repository`, no replacement, only `RepositoryPolicyText` (Add), the
+  same document as the policy on the repository. Executed at 22:14 UTC. CloudTrail shows
+  three writes by CloudFormation, `SetRepositoryPolicy`, `PutImageScanningConfiguration`
+  and `PutLifecyclePolicy` (every property the template declares, written again; the change
+  set listed only the policy), and no deletion. Then: the repository policy, the lifecycle
+  (10 images) and the stack's template equal `infra/ecr.yaml`; the function `Active`; the
+  warm-up 400; the real question at 22:17 answered, `agent_commit` `687af54`, US$ 0.0007.
 
 ### Cost and time
 

@@ -242,6 +242,28 @@ declares the policy (`RepositoryPolicyText`). The rule since then: **after any c
 infrastructure, read what the template does not declare, and ask the real question**
 (`infra/ask-check.sh`).
 
+**Reading a change set, and after executing it.** A change set shows the differences of the
+template, not every call its execution makes: on 2026-12-14 the execution deleted a policy
+the change set did not list; on 2026-12-15 it wrote the scanning configuration and the
+lifecycle again, while the change set listed only the policy. So, after `execute-change-set`
+and `wait stack-update-complete`:
+1. Read in CloudTrail the writes on the resource. CloudTrail takes 5 to 15 minutes to record
+   them; read again if the list is empty. For the repository:
+
+   ```bash
+   aws cloudtrail lookup-events --region us-east-1 --start-time <the execution's start> \
+     --lookup-attributes AttributeKey=EventSource,AttributeValue=ecr.amazonaws.com \
+     --query 'Events[].CloudTrailEvent' --output json \
+     | jq -r '.[] | fromjson | select(.readOnly == false)
+              | [.eventTime, .eventName, .sourceIPAddress, (.errorCode // "ok")] | @tsv'
+   ```
+
+   Expected: only writes of properties the template declares (CloudFormation may write
+   again some the change set did not list), made by `cloudformation.amazonaws.com`; no
+   `Delete*` the change set did not list.
+2. Ask the real question: `infra/warm.sh`, then `EXPECTED_COMMIT=<live commit>
+   infra/ask-check.sh` (about US$ 0.0007).
+
 | Check | On the screen | With the CLI |
 |---|---|---|
 | The stack | CloudFormation: `UPDATE_COMPLETE`, events only for `Repository` and the stack | `aws cloudformation describe-stacks --stack-name anp-agent-ecr`; `describe-stack-events` |

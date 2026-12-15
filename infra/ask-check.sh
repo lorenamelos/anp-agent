@@ -111,6 +111,8 @@ done
 commit=$(json "${line}" agent_commit)
 logged_status=$(json "${line}" status)
 usd=$(json "${line}" usd)
+usd=$(python3 -c 'import sys; print(f"{float(sys.argv[1]):.6f}")' "${usd}" 2>/dev/null \
+  || echo "${usd}")
 seconds=$(json "${line}" latency_s total)
 llm_calls=$(json "${line}" counts llm_calls)
 tool_calls=$(json "${line}" counts tool_calls)
