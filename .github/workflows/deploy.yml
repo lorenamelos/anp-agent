@@ -28,6 +28,7 @@ on:
       - infra/image-smoke.sh
       - infra/scan_summary.py
       - infra/ecr_check.py
+      - infra/ecr-scan.sh
       - infra/changeset_check.py
       - infra/warm.sh
       - infra/ask-check.sh
@@ -164,11 +165,7 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          # a failed scan ends the waiter; ecr_check.py reports its status
-          aws ecr wait image-scan-complete --repository-name "${ECR_REPOSITORY#*/}" \
-            --image-id imageDigest="${DIGEST}" || true
-          aws ecr describe-image-scan-findings --repository-name "${ECR_REPOSITORY#*/}" \
-            --image-id imageDigest="${DIGEST}" > findings.json
+          infra/ecr-scan.sh "${ECR_REPOSITORY#*/}" "${DIGEST}" > findings.json
           python3 infra/ecr_check.py scan findings.json --accepted accepted-findings.json \
             >> "$GITHUB_STEP_SUMMARY"
       - name: Live image
