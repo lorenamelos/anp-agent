@@ -267,10 +267,14 @@ The `request_id` is the Lambda's, and it is also on the request log line.
 | File | What |
 |---|---|
 | `Dockerfile` | arm64 image on the AWS Lambda Python 3.13 base: locked dependencies, anp-mcp from the submodule, the dataset at a pinned commit, offline |
-| `infra/ecr.yaml` | Stack `anp-agent-ecr`: the image repository, keeps 3 images |
+| `infra/ecr.yaml` | Stack `anp-agent-ecr`: the image repository, keeps 10 images |
 | `infra/template.yaml` | Stack `anp-agent`: function, REST API, key, usage plan, log group (30 days) |
 | `samconfig.toml` | Stack name, region, tags. No account id. |
 | `infra/local-ask.sh` | Runs the image locally as Lambda would and sends one question |
+| `.github/workflows/deploy.yml` | The CD: plan, approval, deploy ([ADR 0005](docs/adr/0005-continuous-delivery.md)) |
+| `infra/iam/` | The CD's roles, as they are in AWS, with markers for the ids ([setup](docs/cd-setup.md)) |
+| `infra/changeset_check.py`, `infra/ecr_check.py` | The CD's checks of the change set and of the image in ECR |
+| `infra/warm.sh`, `infra/ask-check.sh` | After a deploy: the warm-up (proves the init) and one real question |
 
 **Before the first deploy (by hand):**
 1. Create an Anthropic workspace with a monthly spend limit, and a key in it.
@@ -289,19 +293,43 @@ docker build --platform linux/arm64 -t anp-agent:local .
 infra/local-ask.sh "Quanto Búzios produziu em setembro de 2026?"   # needs ANTHROPIC_API_KEY
 ```
 
-**Deploy** (AWS credentials in the shell, e.g. `aws login`):
+**Deploy: continuous delivery with approval** ([ADR 0005](docs/adr/0005-continuous-delivery.md)).
+A merge to `main` that touches the image or the stack runs `.github/workflows/deploy.yml`:
+- `plan` builds the image, smoke-tests and scans it as CI does, pushes it, and creates a
+  change set. A change set that changes anything but the image and the commit fails with
+  `structural change: deploy manually` and is deleted; an empty one fails with `no changes`.
+- The run's summary shows the change set. `deploy` waits for approval in the `production`
+  Environment, executes that change set, checks the live digest, warms the function and
+  asks one real question (about US$ 0.0007).
+- Credentials come from GitHub's OIDC, per Environment; no AWS key is stored in GitHub. The
+  roles and how they were set up: [docs/cd-setup.md](docs/cd-setup.md).
+
+**Rollback:** to an image the CD pushed, with no build (its commit comes from its `git-*`
+tag); the same check and approval:
 
 ```bash
+gh workflow run deploy.yml -f digest=sha256:…   # the failed run's summary has the command
+```
+
+**Plan B, a deploy by hand:** for what the CD rejects (a structural change), or before the CD
+exists. AWS credentials in the shell, e.g. `aws login`. **Every operation on the stack
+`anp-agent` names its role**: CloudFormation keeps the last role used and applies it to any
+later operation that names none, and the CD's role cannot make structural changes.
+
+```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 aws cloudformation deploy --region us-east-1 --template-file infra/ecr.yaml \
-  --stack-name anp-agent-ecr --tags project=anp-agent
+  --stack-name anp-agent-ecr --tags project=anp-agent   # first time only
 REPO=$(aws cloudformation describe-stacks --region us-east-1 --stack-name anp-agent-ecr \
   --query "Stacks[0].Outputs[?OutputKey=='RepositoryUri'].OutputValue" --output text)
 sam validate && sam build
-sam deploy --image-repository "$REPO" \
+sam deploy --image-repository "${REPO}" \
+  --role-arn "arn:aws:iam::${ACCOUNT}:role/anp-agent-cfn-exec-manual" \
   --parameter-overrides AgentCommit="$(git rev-parse --short HEAD)"
 ```
 
-`sam deploy` shows the change set and asks before applying it. To call the API:
+`sam deploy` shows the change set and asks before applying it. The next CD deploy names its
+own role again. To call the API:
 
 ```bash
 URL=$(aws cloudformation describe-stacks --region us-east-1 --stack-name anp-agent \
@@ -313,9 +341,16 @@ curl -sS -X POST "$URL" -H "x-api-key: $KEY" -H 'content-type: application/json'
   -d '{"question": "Quanto Búzios produziu em setembro de 2026?"}'
 ```
 
-**Teardown:** `sam delete --stack-name anp-agent`, then
-`aws cloudformation delete-stack --stack-name anp-agent-ecr`. The SSM parameter and the
-Anthropic key are removed by hand.
+**Teardown:** `sam delete` cannot name a role, so:
+
+```bash
+aws cloudformation delete-stack --region us-east-1 --stack-name anp-agent \
+  --role-arn "arn:aws:iam::${ACCOUNT}:role/anp-agent-cfn-exec-manual"
+aws cloudformation delete-stack --region us-east-1 --stack-name anp-agent-ecr
+```
+
+The SSM parameter, the Anthropic key, the CD's roles, the OIDC provider and the
+Environments are removed by hand.
 
 ## Development
 
@@ -338,7 +373,8 @@ API key.
 A third workflow, `.github/workflows/image.yml`, builds the Lambda image as `sam build` does
 (arm64, same Dockerfile, no build arguments), smoke-tests it offline and scans it with Trivy.
 It runs on pull requests that touch the image, and every Monday on `main`, to catch what the
-vulnerability database learned since. It fails on HIGH or CRITICAL findings with a fix; the
+vulnerability database learned since. The deploy runs the same steps
+(`.github/actions/image-check`). It fails on HIGH or CRITICAL findings with a fix; the
 rest is listed in the job summary. No secret, no AWS, no API call. `image-gate` is a required
 check. The smoke test also runs locally:
 

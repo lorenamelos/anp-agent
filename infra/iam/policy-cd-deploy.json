@@ -1,0 +1,37 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ExecuteThePlannedChangeSet",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents"
+      ],
+      "Resource": "arn:aws:cloudformation:us-east-1:<ACCOUNT_ID>:stack/anp-agent/*"
+    },
+    {
+      "Sid": "ReadTheFunction",
+      "Effect": "Allow",
+      "Action": "lambda:GetFunction",
+      "Resource": "arn:aws:lambda:us-east-1:<ACCOUNT_ID>:function:anp-agent-ask"
+    },
+    {
+      "Sid": "ReadTheApiKey",
+      "Effect": "Allow",
+      "Action": "apigateway:GET",
+      "Resource": "arn:aws:apigateway:us-east-1::/apikeys/<API_KEY_ID>"
+    },
+    {
+      "Sid": "ReadTheFunctionLogs",
+      "Effect": "Allow",
+      "Action": "logs:FilterLogEvents",
+      "Resource": [
+        "arn:aws:logs:us-east-1:<ACCOUNT_ID>:log-group:/aws/lambda/anp-agent-ask",
+        "arn:aws:logs:us-east-1:<ACCOUNT_ID>:log-group:/aws/lambda/anp-agent-ask:*"
+      ]
+    }
+  ]
+}

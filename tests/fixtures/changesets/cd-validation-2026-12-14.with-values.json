@@ -1,0 +1,208 @@
+{
+ "Changes": [
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskApi",
+    "PhysicalResourceId": "a1b2c3d4e5",
+    "ResourceType": "AWS::ApiGateway::RestApi",
+    "Replacement": "False",
+    "Scope": [
+     "Metadata"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Metadata",
+       "RequiresRecreation": "Never",
+       "Path": "/Metadata/SamResourceId",
+       "BeforeValue": "AskApi",
+       "AttributeChangeType": "Remove"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     }
+    ],
+    "BeforeContext": "{\"Properties\":{\"Parameters\":{\"endpointConfigurationTypes\":\"REGIONAL\"},\"EndpointConfiguration\":{\"Types\":[\"REGIONAL\"]},\"Body\":{\"paths\":{\"/ask\":{\"post\":{\"security\":[{\"api_key\":[]}],\"responses\":{},\"x-amazon-apigateway-integration\":{\"httpMethod\":\"POST\",\"type\":\"aws_proxy\",\"uri\":\"arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:anp-agent-ask/invocations\"}}}},\"securityDefinitions\":{\"api_key\":{\"in\":\"header\",\"name\":\"x-api-key\",\"type\":\"apiKey\"}},\"swagger\":\"2.0\",\"info\":{\"title\":\"anp-agent\",\"version\":\"1.0\"}},\"Name\":\"anp-agent\"},\"Metadata\":{\"SamResourceId\":\"AskApi\"}}",
+    "AfterContext": "{\"Properties\":{\"Parameters\":{\"endpointConfigurationTypes\":\"REGIONAL\"},\"EndpointConfiguration\":{\"Types\":[\"REGIONAL\"]},\"Body\":{\"paths\":{\"/ask\":{\"post\":{\"security\":[{\"api_key\":[]}],\"responses\":{},\"x-amazon-apigateway-integration\":{\"httpMethod\":\"POST\",\"type\":\"aws_proxy\",\"uri\":\"arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:anp-agent-ask/invocations\"}}}},\"securityDefinitions\":{\"api_key\":{\"in\":\"header\",\"name\":\"x-api-key\",\"type\":\"apiKey\"}},\"swagger\":\"2.0\",\"info\":{\"title\":\"anp-agent\",\"version\":\"1.0\"}},\"Name\":\"anp-agent\"}}"
+   }
+  },
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskFunction",
+    "PhysicalResourceId": "anp-agent-ask",
+    "ResourceType": "AWS::Lambda::Function",
+    "Replacement": "False",
+    "Scope": [
+     "Metadata",
+     "Properties"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Metadata",
+       "RequiresRecreation": "Never",
+       "Path": "/Metadata/DockerContext",
+       "BeforeValue": "/Users/example/code/anp-agent",
+       "AfterValue": "..",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never",
+       "Path": "/Properties/Environment/Variables/ANP_AGENT_COMMIT",
+       "BeforeValue": "687af54",
+       "AfterValue": "cdcheck",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "ParameterReference",
+      "CausingEntity": "AgentCommit"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Code",
+       "RequiresRecreation": "Never",
+       "Path": "/Properties/Code/ImageUri",
+       "BeforeValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent:askfunction-bfdeec4dff4e-latest",
+       "AfterValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent@sha256:bfdeec4dff4e2bebec5e62ffd1c80d7e4c106a13ff881ac259f521544b932a23",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Code",
+       "RequiresRecreation": "Never",
+       "Path": "/Properties/Code/ImageUri",
+       "BeforeValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent:askfunction-bfdeec4dff4e-latest",
+       "AfterValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent@sha256:bfdeec4dff4e2bebec5e62ffd1c80d7e4c106a13ff881ac259f521544b932a23",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "ParameterReference",
+      "CausingEntity": "ImageUri"
+     },
+     {
+      "Target": {
+       "Attribute": "Metadata",
+       "RequiresRecreation": "Never",
+       "Path": "/Metadata/SamResourceId",
+       "BeforeValue": "AskFunction",
+       "AttributeChangeType": "Remove"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     },
+     {
+      "Target": {
+       "Attribute": "Properties",
+       "Name": "Environment",
+       "RequiresRecreation": "Never",
+       "Path": "/Properties/Environment/Variables/ANP_AGENT_COMMIT",
+       "BeforeValue": "687af54",
+       "AfterValue": "cdcheck",
+       "AttributeChangeType": "Modify"
+      },
+      "Evaluation": "Dynamic",
+      "ChangeSource": "DirectModification"
+     }
+    ],
+    "BeforeContext": "{\"Properties\":{\"Role\":\"arn:aws:iam::123456789012:role/anp-agent-AskFunctionRole-AbCdEfGhIjKl\",\"MemorySize\":\"1024\",\"FunctionName\":\"anp-agent-ask\",\"Description\":\"anp-agent, POST /ask\",\"Timeout\":\"28\",\"PackageType\":\"Image\",\"LoggingConfig\":{\"LogFormat\":\"Text\",\"LogGroup\":\"/aws/lambda/anp-agent-ask\"},\"Environment\":{\"Variables\":{\"ANP_AGENT_API_KEY_PARAMETER\":\"/anp-agent/anthropic-api-key\",\"ANP_AGENT_COMMIT\":\"687af54\",\"ANP_AGENT_QUESTION_TIMEOUT_S\":\"25\"}},\"ReservedConcurrentExecutions\":\"3\",\"Code\":{\"ImageUri\":\"123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent:askfunction-bfdeec4dff4e-latest\"},\"Tags\":[{\"Value\":\"SAM\",\"Key\":\"lambda:createdBy\"},{\"Value\":\"anp-agent\",\"Key\":\"project\"}],\"Architectures\":[\"arm64\"]},\"Metadata\":{\"Dockerfile\":\"Dockerfile\",\"DockerTag\":\"latest\",\"DockerContext\":\"/Users/example/code/anp-agent\",\"SamResourceId\":\"AskFunction\"}}",
+    "AfterContext": "{\"Properties\":{\"Role\":\"arn:aws:iam::123456789012:role/anp-agent-AskFunctionRole-AbCdEfGhIjKl\",\"MemorySize\":\"1024\",\"FunctionName\":\"anp-agent-ask\",\"Description\":\"anp-agent, POST /ask\",\"Timeout\":\"28\",\"PackageType\":\"Image\",\"LoggingConfig\":{\"LogFormat\":\"Text\",\"LogGroup\":\"/aws/lambda/anp-agent-ask\"},\"Environment\":{\"Variables\":{\"ANP_AGENT_API_KEY_PARAMETER\":\"/anp-agent/anthropic-api-key\",\"ANP_AGENT_COMMIT\":\"cdcheck\",\"ANP_AGENT_QUESTION_TIMEOUT_S\":\"25\"}},\"ReservedConcurrentExecutions\":\"3\",\"Code\":{\"ImageUri\":\"123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent@sha256:bfdeec4dff4e2bebec5e62ffd1c80d7e4c106a13ff881ac259f521544b932a23\"},\"Tags\":[{\"Value\":\"SAM\",\"Key\":\"lambda:createdBy\"},{\"Value\":\"anp-agent\",\"Key\":\"project\"}],\"Architectures\":[\"arm64\"]},\"Metadata\":{\"Dockerfile\":\"Dockerfile\",\"DockerTag\":\"latest\",\"DockerContext\":\"..\"}}"
+   }
+  },
+  {
+   "Type": "Resource",
+   "ResourceChange": {
+    "Action": "Modify",
+    "LogicalResourceId": "AskLogGroup",
+    "PhysicalResourceId": "/aws/lambda/anp-agent-ask",
+    "ResourceType": "AWS::Logs::LogGroup",
+    "Replacement": "False",
+    "Scope": [
+     "Metadata"
+    ],
+    "Details": [
+     {
+      "Target": {
+       "Attribute": "Metadata",
+       "RequiresRecreation": "Never",
+       "Path": "/Metadata/SamResourceId",
+       "BeforeValue": "AskLogGroup",
+       "AttributeChangeType": "Remove"
+      },
+      "Evaluation": "Static",
+      "ChangeSource": "DirectModification"
+     }
+    ],
+    "BeforeContext": "{\"Properties\":{\"RetentionInDays\":\"30\",\"Tags\":[{\"Value\":\"anp-agent\",\"Key\":\"project\"}],\"LogGroupName\":\"/aws/lambda/anp-agent-ask\"},\"Metadata\":{\"SamResourceId\":\"AskLogGroup\"}}",
+    "AfterContext": "{\"Properties\":{\"RetentionInDays\":\"30\",\"Tags\":[{\"Value\":\"anp-agent\",\"Key\":\"project\"}],\"LogGroupName\":\"/aws/lambda/anp-agent-ask\"}}"
+   }
+  }
+ ],
+ "ChangeSetName": "cd-validation",
+ "ChangeSetId": "arn:aws:cloudformation:us-east-1:123456789012:changeSet/cd-validation/00000000-0000-4000-8000-000000000004",
+ "StackId": "arn:aws:cloudformation:us-east-1:123456789012:stack/anp-agent/00000000-0000-4000-8000-000000000002",
+ "StackName": "anp-agent",
+ "Description": "CD validation: the live image, AgentCommit only; never executed",
+ "Parameters": [
+  {
+   "ParameterKey": "ReservedConcurrency",
+   "ParameterValue": "3"
+  },
+  {
+   "ParameterKey": "AgentCommit",
+   "ParameterValue": "cdcheck"
+  },
+  {
+   "ParameterKey": "ImageUri",
+   "ParameterValue": "123456789012.dkr.ecr.us-east-1.amazonaws.com/anp-agent@sha256:bfdeec4dff4e2bebec5e62ffd1c80d7e4c106a13ff881ac259f521544b932a23"
+  },
+  {
+   "ParameterKey": "DailyQuota",
+   "ParameterValue": "100"
+  },
+  {
+   "ParameterKey": "ApiKeyParameterName",
+   "ParameterValue": "/anp-agent/anthropic-api-key"
+  }
+ ],
+ "CreationTime": "2026-12-15T00:10:07.077000+00:00",
+ "ExecutionStatus": "AVAILABLE",
+ "Status": "CREATE_COMPLETE",
+ "StatusReason": null,
+ "NotificationARNs": [],
+ "RollbackConfiguration": {},
+ "Capabilities": [
+  "CAPABILITY_IAM"
+ ],
+ "Tags": [
+  {
+   "Key": "project",
+   "Value": "anp-agent"
+  }
+ ],
+ "ParentChangeSetId": null,
+ "IncludeNestedStacks": false,
+ "RootChangeSetId": null,
+ "OnStackFailure": null,
+ "ImportExistingResources": null,
+ "StackDriftStatus": null,
+ "DeploymentMode": null,
+ "DeploymentConfig": {
+  "Mode": "STANDARD",
+  "DisableRollback": false
+ }
+}

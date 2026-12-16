@@ -1,7 +1,8 @@
 # The Lambda image in CI (docs/adr/0004-image-checks-in-ci.md): built as `sam build` builds
 # it (same Dockerfile, no build arguments, arm64), smoke-tested offline with no key and no
 # network, and scanned with Trivy. Fails on HIGH or CRITICAL findings with a fix; the rest
-# is recorded in the job summary and the report artifact.
+# is recorded in the job summary and the report artifact. The steps are in
+# .github/actions/image-check, which the deploy runs too (docs/adr/0005).
 # Pull requests that touch the image run it; every Monday it runs on main without the layer
 # cache, to catch what the vulnerability database learned since. `image-gate` is the
 # required check: it always runs, so a PR with nothing relevant is not left pending.
@@ -23,10 +24,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TRIVY_VERSION: 0.76.2
-  # trivy_0.76.2_Linux-ARM64.tar.gz in trivy_0.76.2_checksums.txt, whose sigstore signature
-  # was verified with cosign (identity: the aquasecurity/trivy release workflow)
-  TRIVY_SHA256: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
   IMAGE: anp-agent:ci
 
 jobs:
@@ -53,7 +50,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only "$BASE...$HEAD")
-          relevant=$(echo "$changed" | grep -E '^(Dockerfile$|\.dockerignore$|src/|vendor(/|$)|\.gitmodules$|uv\.lock$|pyproject\.toml$|\.trivyignore\.yaml$|infra/image-smoke\.sh$|infra/scan_summary\.py$|\.github/workflows/image\.yml$)' || true)
+          relevant=$(echo "$changed" | grep -E '^(Dockerfile$|\.dockerignore$|src/|vendor(/|$)|\.gitmodules$|uv\.lock$|pyproject\.toml$|\.trivyignore\.yaml$|infra/image-smoke\.sh$|infra/scan_summary\.py$|\.github/actions/image-check/|\.github/workflows/image\.yml$)' || true)
           if [ -n "$relevant" ]; then
             { echo "Relevant changes:"; echo '```'; echo "$relevant"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             echo "run=true" >> "$GITHUB_OUTPUT"
@@ -72,77 +69,12 @@ jobs:
         with:
           submodules: true  # vendor/anp-mcp goes into the image
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-      # Same inputs as `sam build`: the Dockerfile's defaults, nothing passed here
-      # (tests/test_image_ci.py). Off pull requests, no layer cache: the weekly run also
-      # proves the image still builds from scratch.
-      - name: Build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+      - uses: ./.github/actions/image-check  # build, smoke test, scan; also in deploy.yml
         with:
-          context: .
-          platforms: linux/arm64
-          tags: ${{ env.IMAGE }}
-          load: true
-          push: false
-          provenance: false
-          sbom: false
+          image: ${{ env.IMAGE }}
+          # Off pull requests, no layer cache: the weekly run also proves the image still
+          # builds from scratch.
           no-cache: ${{ github.event_name != 'pull_request' }}
-          cache-from: type=gha,scope=image
-          cache-to: type=gha,scope=image,mode=max
-      - name: Smoke test (offline, no key)
-        timeout-minutes: 5
-        run: infra/image-smoke.sh "$IMAGE"
-      - name: Install Trivy (checksum verified)
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/trivy-bin"
-          tarball="trivy_${TRIVY_VERSION}_Linux-ARM64.tar.gz"
-          mkdir -p "$dir"
-          curl -sSfL -o "$dir/$tarball" \
-            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$tarball"
-          echo "$TRIVY_SHA256  $dir/$tarball" | sha256sum -c -
-          tar -xzf "$dir/$tarball" -C "$dir" trivy
-          echo "$dir" >> "$GITHUB_PATH"
-          echo "TRIVY_CACHE_DIR=$RUNNER_TEMP/trivy-cache" >> "$GITHUB_ENV"
-      - name: Scan
-        run: |
-          set -euo pipefail
-          trivy image --quiet --scanners vuln --ignorefile .trivyignore.yaml \
-            --format json --output trivy.json "$IMAGE"
-          trivy version --format json > trivy-version.json
-          python3 infra/scan_summary.py trivy.json --db trivy-version.json >> "$GITHUB_STEP_SUMMARY"
-      - name: Gate (HIGH or CRITICAL with a fix)
-        id: gate
-        run: |
-          trivy image --quiet --skip-db-update --scanners vuln --ignorefile .trivyignore.yaml \
-            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --table-mode detailed \
-            "$IMAGE"
-      - name: What to do
-        if: failure() && steps.gate.outcome == 'failure'
-        run: |
-          set -uo pipefail
-          current=$(sed -n 's/^ARG AL2023_RELEASE=//p' Dockerfile)
-          latest=$(curl -sSfL -m 20 https://cdn.amazonlinux.com/al2023/core/releasemd.xml \
-            | sed -n 's:.*<version_string>\(.*\)</version_string>.*:\1:p' | sort -V | tail -1)
-          base=$(docker buildx imagetools inspect public.ecr.aws/lambda/python:3.13 \
-            --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"')
-          {
-            echo "### What to do"
-            echo
-            echo "- **OS packages:** \`AL2023_RELEASE\` is \`$current\`; the newest Amazon Linux 2023 release is \`${latest:-unknown}\`. A one-line PR in the Dockerfile, as in PR #8 (ADR 0003)."
-            echo "- **Python packages:** update the package in \`uv.lock\` (\`uv lock --upgrade-package NAME\`)."
-            echo "- **Base image:** the Dockerfile pins \`$(sed -n 's/^ARG BASE=.*@//p' Dockerfile | cut -c1-19)…\`; \`public.ecr.aws/lambda/python:3.13\` is now \`${base:0:19}…\`."
-            echo "- **No fix that applies:** an entry in \`.trivyignore.yaml\`, with a statement and an expiry (ADR 0004)."
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
-        if: always()
-        with:
-          name: image-scan-${{ github.run_id }}
-          path: |
-            trivy.json
-            trivy-version.json
-          retention-days: 30
-          if-no-files-found: warn
 
   image-gate:
     needs: [changes, image]

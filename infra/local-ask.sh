@@ -19,7 +19,7 @@ port=${PORT:-9000}
 docker rm -f "$name" >/dev/null 2>&1 || true
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 docker run -d --name "$name" --platform linux/arm64 --read-only --tmpfs /tmp \
-  -p "127.0.0.1:$port:8080" \
+  -p "127.0.0.1:${port}:8080" \
   -e AWS_LAMBDA_FUNCTION_NAME=anp-agent-ask -e AWS_LAMBDA_FUNCTION_MEMORY_SIZE=1024 \
   -e AWS_LAMBDA_FUNCTION_TIMEOUT=28 -e ANP_AGENT_QUESTION_TIMEOUT_S=25 \
   -e ANP_AGENT_COMMIT="$(git rev-parse --short HEAD)-local" \
