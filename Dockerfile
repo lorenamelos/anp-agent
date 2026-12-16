@@ -2,7 +2,7 @@
 # The anp-agent Lambda image (arm64): the agent, anp-mcp and the dataset snapshot, offline.
 # Built by `sam build` (infra/template.yaml); docs/adr/0003-serving-on-aws.md.
 
-ARG BASE=public.ecr.aws/lambda/python:3.13@sha256:35ed88703c369b1c3cb08485bbb10dd3afee93b950023f0a22f997d1897a30db
+ARG BASE=public.ecr.aws/lambda/python:3.13@sha256:d67a12a1c5421639d1a50ebc6502b4aa61a3e4b3083db5ad5a6b0717b7ac51da
 ARG UV=ghcr.io/astral-sh/uv:0.12.13@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6
 
 FROM ${UV} AS uv
