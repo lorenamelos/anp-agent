@@ -5,6 +5,8 @@
 # a fix; the rest is recorded in the job summary and the report artifact.
 # The image is left in the local Docker engine under `image`, single-platform (no provenance
 # or SBOM attestation: Lambda takes a single manifest, not an index).
+# With `revision`, the image is labelled with its commit (the deploy, docs/adr/0005): the
+# label changes the image's config, not its files, so two commits never share a digest.
 # Needs a checkout with submodules and an arm64 runner.
 name: Image check
 description: Build, smoke-test and scan the Lambda image.
@@ -17,13 +19,19 @@ inputs:
     description: "true: build without the layer cache (the weekly and manual CI runs)."
     required: false
     default: "false"
+  revision:
+    description: >-
+      The commit, as the image's org.opencontainers.image.revision label (the deploy).
+      Empty: no label (CI).
+    required: false
+    default: ""
 
 runs:
   using: composite
   steps:
     - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-    # Same inputs as `sam build`: the Dockerfile's defaults, nothing passed here
-    # (tests/test_image_ci.py).
+    # Same inputs as `sam build`: the Dockerfile's defaults, no build argument
+    # (tests/test_image_ci.py). Only the deploy's revision label is added.
     - name: Build
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
       with:
@@ -34,6 +42,9 @@ runs:
         push: false
         provenance: false
         sbom: false
+        labels: >-
+          ${{ inputs.revision && format('org.opencontainers.image.revision={0}', inputs.revision)
+          || '' }}
         no-cache: ${{ inputs.no-cache == 'true' }}
         cache-from: type=gha,scope=image
         cache-to: type=gha,scope=image,mode=max

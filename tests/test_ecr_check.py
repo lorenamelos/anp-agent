@@ -1,6 +1,7 @@
 """The checks of the image in ECR, in the CD's plan (infra/ecr_check.py,
-docs/adr/0005-continuous-delivery.md): one git-* tag per digest, a single-platform manifest,
-the pushed image is the checked one, and ECR's scan fails on any HIGH or CRITICAL."""
+docs/adr/0005-continuous-delivery.md): the git-* tags of a digest name one commit, the image's
+revision label is that commit, a single-platform manifest, the pushed image is the checked
+one, and ECR's scan fails on any HIGH or CRITICAL."""
 
 import datetime as dt
 import json
@@ -26,13 +27,28 @@ def test_one_git_tag_gives_the_commit():
     assert out == {"commit": SHA, "digest": DIGEST}
 
 
+def test_attempts_of_one_commit_may_share_a_digest():
+    # the build is reproducible: a re-run of one commit pushes the same digest again
+    out = ecr_check.image(described([f"git-{SHA}-r1-a1", f"git-{SHA}-r1-a2"]), commit=SHA)
+    assert out == {"commit": SHA, "digest": DIGEST}
+
+
+def test_two_commits_never_share_a_digest():
+    # Deploy #3 (run 49937069409): 3f3ccf2 changed only the CD's files and rebuilt 057f394's
+    # image, before the image carried its commit as a label
+    other = "3f3ccf2" + "0" * 33
+    with pytest.raises(ecr_check.CheckFailed, match="one commit per digest"):
+        ecr_check.image(described([f"git-{other}-r49937069409-a1",
+                                   f"git-{SHA}-r49911792179-a1"]))
+
+
 @pytest.mark.parametrize("tags", [
     [], ["askfunction-bfdeec4dff4e-latest"],
-    [f"git-{SHA}-r1-a1", f"git-{SHA}-r1-a2"],  # two attempts on one digest
     [f"git-{SHA[:7]}-r1-a1"], [f"git-{SHA}"],
     [f"git-{SHA}-r1"],  # no attempt
+    [f"git-{SHA}-r1-a1", f"git-{SHA}-r1"],  # one malformed among good ones
 ])
-def test_exactly_one_well_formed_git_tag(tags):
+def test_well_formed_git_tags_only(tags):
     with pytest.raises(ecr_check.CheckFailed):
         ecr_check.image(described(tags))
 
@@ -40,6 +56,13 @@ def test_exactly_one_well_formed_git_tag(tags):
 def test_the_tag_must_be_of_the_commit():
     with pytest.raises(ecr_check.CheckFailed, match="not of commit"):
         ecr_check.image(described([f"git-{SHA}-r1-a1"]), commit="f" * 40)
+
+
+def test_the_revision_label_must_be_the_commit():
+    ecr_check.image(described([f"git-{SHA}-r1-a1"]), commit=SHA, revision=SHA)
+    for label in ("", "f" * 40):  # missing (docker prints nothing), another commit
+        with pytest.raises(ecr_check.CheckFailed, match="revision label"):
+            ecr_check.image(described([f"git-{SHA}-r1-a1"]), commit=SHA, revision=label)
 
 
 def test_a_single_platform_manifest():

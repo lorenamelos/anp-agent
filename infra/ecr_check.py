@@ -1,14 +1,17 @@
 """Checks of the image in ECR, in the CD's `plan` (docs/adr/0005-continuous-delivery.md).
 
     python3 infra/ecr_check.py accepted .trivyignore.yaml > ACCEPTED.json   # needs pyyaml
-    python3 infra/ecr_check.py image DESCRIBE_IMAGES.json [--commit SHA]
+    python3 infra/ecr_check.py image DESCRIBE_IMAGES.json [--commit SHA] [--revision SHA]
         [--manifest RAW.json --local-id ID]
     python3 infra/ecr_check.py scan FINDINGS.json [--accepted ACCEPTED.json]
 
 `image` reads `aws ecr describe-images` of one digest:
-- exactly one `git-<sha>-r<run_id>-a<attempt>` tag: it says which commit the image was built
-  from, and a rollback takes its `AgentCommit` from the `git-<sha>-` prefix. Each attempt
-  has its own tag, so a re-run never moves one;
+- `git-<sha>-r<run_id>-a<attempt>` tags of one commit: they say which commit the image was
+  built from, and a rollback takes its `AgentCommit` from the `git-<sha>-` prefix. Each
+  attempt has its own tag, so a re-run never moves one. The build is reproducible: a re-run
+  of one commit can push the same digest again, under its own tag;
+- with `--revision` (the local image's `org.opencontainers.image.revision` label), that the
+  label is that commit: it keeps two commits from sharing a digest;
 - a single-platform manifest, which Lambda needs (not an index);
 - with `--manifest` (`aws ecr batch-get-image`'s `imageManifest`) and `--local-id` (the
   local image's id), that ECR has the image that was smoke-tested and scanned: its config, or with
@@ -46,20 +49,26 @@ class CheckFailed(Exception):
 
 
 def image(described: dict, commit: str | None = None, manifest: dict | None = None,
-          local_id: str | None = None) -> dict[str, str]:
+          local_id: str | None = None, revision: str | None = None) -> dict[str, str]:
     details = described.get("imageDetails", [])
     if len(details) != 1:
         raise CheckFailed(f"expected one image, ECR returned {len(details)}")
     d = details[0]
     git_tags = [t for t in d.get("imageTags", []) if t.startswith("git-")]
-    if len(git_tags) != 1:
-        raise CheckFailed(f"exactly one git-* tag per digest: {d.get('imageDigest')} has "
-                          f"{git_tags or 'none'}")
-    m = GIT_TAG.fullmatch(git_tags[0])
-    if not m:
-        raise CheckFailed(f"tag {git_tags[0]} is not git-<40-hex sha>-r<run id>-a<attempt>")
-    if commit is not None and m.group(1) != commit:
-        raise CheckFailed(f"tag {git_tags[0]} is not of commit {commit}")
+    if not git_tags:
+        raise CheckFailed(f"no git-* tag on {d.get('imageDigest')}")
+    for tag in git_tags:
+        if not GIT_TAG.fullmatch(tag):
+            raise CheckFailed(f"tag {tag} is not git-<40-hex sha>-r<run id>-a<attempt>")
+    commits = {GIT_TAG.fullmatch(t).group(1) for t in git_tags}
+    if len(commits) != 1:
+        raise CheckFailed(f"one commit per digest: {d.get('imageDigest')} has {git_tags}")
+    image_commit = commits.pop()
+    if commit is not None and image_commit != commit:
+        raise CheckFailed(f"tags {git_tags} are not of commit {commit}")
+    if revision is not None and revision != image_commit:
+        raise CheckFailed(f"the image's org.opencontainers.image.revision label is "
+                          f"{revision or 'missing'}, not {image_commit}")
     media = d.get("imageManifestMediaType")
     if media not in SINGLE_PLATFORM:
         raise CheckFailed(f"not a single-platform manifest: {media}")
@@ -72,7 +81,7 @@ def image(described: dict, commit: str | None = None, manifest: dict | None = No
             if local_id not in (config, d.get("imageDigest")):
                 raise CheckFailed(f"the pushed image (config {config}) is not the local image "
                                   f"that was checked ({local_id})")
-    return {"commit": m.group(1), "digest": d["imageDigest"]}
+    return {"commit": image_commit, "digest": d["imageDigest"]}
 
 
 def accepted_ids(path: Path, today: dt.date) -> set[str]:
@@ -117,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("image")
     a.add_argument("described", type=Path)
     a.add_argument("--commit")
+    a.add_argument("--revision")
     a.add_argument("--manifest", type=Path)
     a.add_argument("--local-id")
     b = sub.add_parser("scan")
@@ -130,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "image":
             manifest = json.loads(args.manifest.read_text()) if args.manifest else None
             out = image(json.loads(args.described.read_text()), args.commit, manifest,
-                        args.local_id)
+                        args.local_id, args.revision)
             for k, v in out.items():
                 print(f"{k}={v}")
             return 0

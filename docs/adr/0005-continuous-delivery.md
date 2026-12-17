@@ -57,14 +57,29 @@ subject `repo:lorenamelos@120689570/anp-agent@1470993510:environment:<name>`.
 
 - `plan` runs `.github/actions/image-check`, the steps of CI's `image.yml`: the same build
   (the `Dockerfile`'s defaults, no build arguments, arm64), the offline smoke test, the Trivy
-  scan and its gate.
-- It pushes that local image as `git-<sha>-r<run_id>-a<attempt>`: one tag per attempt. The
-  build is not reproducible (the digest changes with every build), so a second run of the
-  same commit, or "Re-run failed jobs", must neither be blocked nor move a tag. The
-  repository is `MUTABLE`, so `plan` refuses to push a tag that already exists. A rollback
-  reads the commit from the `git-<sha>-` prefix.
+  scan and its gate. The deploy adds one label, below.
+- It pushes that local image as `git-<sha>-r<run_id>-a<attempt>`: one tag per attempt, so a
+  second run of the same commit, or "Re-run failed jobs", is neither blocked nor moves a
+  tag. The repository is `MUTABLE`, so `plan` refuses to push a tag that already exists. A
+  rollback reads the commit from the `git-<sha>-` prefix.
+- **The build is reproducible: the same code gives the same digest.** This ADR first said
+  the opposite, and the rule "exactly one `git-*` tag per digest" rested on it. On
+  2026-12-17, Deploy #3 (run 49937069409, commit `3f3ccf2`) changed only the CD's files: it
+  rebuilt, from the layer cache, the image of Deploy #2 (commit `057f394`,
+  `sha256:639737a9…`), its push added a second `git-*` tag to that digest, and the check
+  stopped the plan. Since then:
+  - the deploy labels the image with its commit, `org.opencontainers.image.revision`, through
+    the build's `labels` (an input of the action, not a build argument: the `Dockerfile`
+    keeps none, as `sam build` passes none). The label changes the image's config, not its
+    layers: two commits never share a digest, and the cache still serves the layers;
+  - attempts of one commit can still share a digest, each under its own tag: the rule is
+    one commit per digest.
 - After the push (`infra/ecr_check.py image`):
-  - exactly one `git-*` tag per digest, of this commit;
+  - the `git-*` tags of the digest name one commit, this one;
+  - the image's revision label is that commit. It is read from the local image, whose config
+    is the one in ECR (below), so it costs no AWS permission and no download. A rollback
+    does not check it: reading the label from ECR needs the config blob
+    (`GetDownloadUrlForLayer` and a download), and the tags already give the commit;
   - a single-platform manifest: Lambda takes a manifest, not an index, so the build has
     provenance and SBOM attestations off;
   - the manifest in ECR has, as its config, the id of the local image: ECR holds the image
@@ -314,7 +329,8 @@ read-only CLI calls before the next (docs/cd-setup.md). That process caught a mi
     `cloudformation.amazonaws.com`): only that permission is added. It can happen once:
     afterwards the stack has no `SamResourceId`, until a manual deploy writes it again.
 - "Re-run failed jobs" on a failed `plan` builds and pushes again, under a new tag and a new
-  change set name (both carry the attempt).
+  change set name (both carry the attempt). The build is reproducible, so the push often
+  adds that tag to the digest of the failed attempt.
 - A workflow change on `main` runs the deploy, as a code change does.
 
 **Known limits:**
