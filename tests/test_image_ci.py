@@ -71,6 +71,8 @@ def test_the_ci_build_is_the_deploy_build():
     assert inputs["context"] == "." and inputs["platforms"] == "linux/arm64"
     for changes_the_image in ("build-args", "target", "file", "build-contexts", "secrets"):
         assert changes_the_image not in inputs
+    # the only addition: the deploy's commit as a label (config only; docs/adr/0005)
+    assert "org.opencontainers.image.revision={0}', inputs.revision" in inputs["labels"]
     # one platform, no attestations: Lambda takes a single manifest, not an index
     assert inputs["provenance"] is False and inputs["sbom"] is False
     for path, job in ((IMAGE_WORKFLOW, "image"), (DEPLOY_WORKFLOW, "plan")):
@@ -79,6 +81,11 @@ def test_the_ci_build_is_the_deploy_build():
         uses = [s.get("uses") for s in data["jobs"][job]["steps"]]
         assert "./.github/actions/image-check" in uses, path.name
         assert not any(u and u.startswith("docker/build-push-action@") for u in uses)
+        check = next(s for s in data["jobs"][job]["steps"]
+                     if s.get("uses") == "./.github/actions/image-check")
+        # CI builds what sam build builds; the deploy labels it with its commit
+        expected = {"revision": "${{ github.sha }}"} if path == DEPLOY_WORKFLOW else {}
+        assert {k: v for k, v in check["with"].items() if k == "revision"} == expected
 
 
 @pytest.mark.parametrize("path", PINNED, ids=lambda p: p.name)

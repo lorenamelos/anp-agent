@@ -97,6 +97,7 @@ jobs:
         if: ${{ !inputs.digest }}
         with:
           image: ${{ env.IMAGE }}
+          revision: ${{ github.sha }}  # GITHUB_SHA: one digest per commit (docs/adr/0005)
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         if: ${{ !inputs.digest }}
       # The only step that runs a downloaded package (pyyaml): before the AWS credentials.
@@ -140,21 +141,28 @@ jobs:
               application/vnd.oci.image.index.v1+json \
               application/vnd.docker.distribution.manifest.list.v2+json \
             --query 'images[0].imageManifest' --output text > manifest.json
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          echo "local-id=$(docker image inspect --format '{{.Id}}' "${IMAGE}")" >> "$GITHUB_OUTPUT"
+          {
+            echo "digest=${digest}"
+            echo "local-id=$(docker image inspect --format '{{.Id}}' "${IMAGE}")"
+            echo "revision=$(docker image inspect "${IMAGE}" \
+              --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          } >> "$GITHUB_OUTPUT"
       - name: Check the image in ECR
         id: image
         env:
           DIGEST: ${{ steps.push.outputs.digest || inputs.digest }}
           LOCAL_ID: ${{ steps.push.outputs.local-id }}
+          REVISION: ${{ steps.push.outputs.revision }}
         run: |
           set -euo pipefail
           aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
             --image-ids imageDigest="${DIGEST}" > described.json
           if [ -n "${LOCAL_ID}" ]; then
-            # one git-* tag, of this commit; one platform; the image that was checked
+            # git-* tags of this commit only, and its label; one platform; the image that
+            # was checked
             python3 infra/ecr_check.py image described.json --commit "${GITHUB_SHA}" \
-              --manifest manifest.json --local-id "${LOCAL_ID}" >> "$GITHUB_OUTPUT"
+              --revision "${REVISION}" --manifest manifest.json --local-id "${LOCAL_ID}" \
+              >> "$GITHUB_OUTPUT"
           else
             python3 infra/ecr_check.py image described.json >> "$GITHUB_OUTPUT"
           fi
@@ -180,13 +188,14 @@ jobs:
             echo
             echo "Commit \`${commit}\`, image \`${uri##*/}\`."
           } >> "$GITHUB_STEP_SUMMARY"
-          # a rollback target only if the CD pushed it (one git-* tag) and ECR still has it
+          # a rollback target only if the CD pushed it (git-* tags of one commit) and ECR
+          # still has it
           if aws ecr describe-images --repository-name "${ECR_REPOSITORY#*/}" \
               --image-ids imageDigest="${uri#*@}" > live.json \
               && python3 infra/ecr_check.py image live.json > /dev/null; then
             echo "rollback-digest=${uri#*@}" >> "$GITHUB_OUTPUT"
           else
-            echo "It is not an image the CD pushed (one git-* tag), or ECR no longer has it: going back to it is plan B (README)." >> "$GITHUB_STEP_SUMMARY"
+            echo "It is not an image the CD pushed (git-* tags of one commit), or ECR no longer has it: going back to it is plan B (README)." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Create the change set
         id: change-set

@@ -143,6 +143,15 @@ def test_log_reads_join_the_pages_before_the_query():
             assert output and output.group(1) == "json", f"{path.name}: {output}"
 
 
+def test_the_image_check_gets_the_revision_label_of_the_pushed_image():
+    plan = deploy()["jobs"]["plan"]["steps"]
+    push = next(s for s in plan if s.get("id") == "push")
+    check = next(s for s in plan if s.get("id") == "image")
+    assert 'index .Config.Labels "org.opencontainers.image.revision"' in push["run"]
+    assert check["env"]["REVISION"] == "${{ steps.push.outputs.revision }}"
+    assert '--revision "${REVISION}"' in check["run"]
+
+
 def test_deploy_runs_only_after_an_allowed_change_set():
     data = deploy()
     assert data["jobs"]["deploy"]["if"] == "needs.plan.outputs.verdict == 'allowed'"
